@@ -1,26 +1,34 @@
 'use strict';
-function safeCss(raw) {
+function validateFlat(raw, frames=false) {
   if(typeof raw!=='string'||raw.length>16000) throw Error('CSS: максимум 16 000 символов.');
   const source=raw.replace(/\/\*[\s\S]*?\*\//g,'').trim();
   if(!source)return '';
   if(/[@\\<>\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(source))throw Error('CSS: внешние ресурсы, escape-последовательности и at-правила запрещены.');
-  const allowed=new Set('background background-color background-image background-position background-size background-repeat color font font-family font-size font-weight font-style line-height letter-spacing border border-color border-width border-style border-radius border-top border-right border-bottom border-left border-top-color border-right-color border-bottom-color border-left-color box-shadow text-shadow text-decoration text-decoration-color text-decoration-thickness text-align padding padding-top padding-right padding-bottom padding-left margin margin-top margin-right margin-bottom margin-left outline outline-color outline-width outline-style accent-color'.split(' '));
+  const allowed=new Set('background background-color background-image background-position background-size background-repeat color font font-family font-size font-weight font-style line-height letter-spacing border border-color border-width border-style border-radius border-top border-right border-bottom border-left border-top-color border-right-color border-bottom-color border-left-color box-shadow text-shadow text-decoration text-decoration-color text-decoration-thickness text-align padding padding-top padding-right padding-bottom padding-left margin margin-top margin-right margin-bottom margin-left outline outline-color outline-width outline-style accent-color background-attachment opacity transform transform-origin filter animation animation-name animation-duration animation-delay animation-timing-function animation-iteration-count animation-direction animation-fill-mode animation-play-state transition transition-property transition-duration transition-delay transition-timing-function content'.split(' '));
   const result=[];let end=0;
   const re=/([^{}]+)\{([^{}]*)\}/g;let match;
   while((match=re.exec(source))){
     if(source.slice(end,match.index).trim())throw Error('CSS: неверный синтаксис.');
     end=re.lastIndex;
     const selectors=match[1].trim().split(',').map(s=>s.trim());
-    if(!selectors.every(s=>s.length<=150&&/^(?:[a-zA-Z0-9_.*#\s-]|:(?:hover|focus|focus-visible|first-child|last-child|nth-child\((?:even|odd|\d{1,3})\)))+$/.test(s)))throw Error('CSS: разрешены обычные селекторы классов, тегов, ID и простые псевдоклассы.');
+    if(!selectors.every(s=>s.length<=150&&/^(?:[a-zA-Z0-9_.*#\s>+~-]|::(?:before|after)|:(?:hover|focus|focus-visible|first-child|last-child|nth-child\((?:even|odd|\d{1,3})\)))+$/.test(s)))throw Error('CSS: разрешены обычные селекторы классов, тегов, ID и простые псевдоклассы.');
     const declarations=[];
     for(const entry of match[2].split(';')){
       if(!entry.trim())continue;
       const i=entry.indexOf(':');if(i<1)throw Error('CSS: ожидается свойство: значение.');
       const name=entry.slice(0,i).trim().toLowerCase(),value=entry.slice(i+1).trim();
-      if(!allowed.has(name)||!value||value.length>400||!/^[\p{L}\d\s#.,%()'"+\-\/!]+$/u.test(value)||/(?:url|expression|image-set|paint|element|attr|var)\s*\(/i.test(value))throw Error('CSS: недопустимое свойство или значение: '+name);
-      for(const f of value.matchAll(/([a-z-]+)\s*\(/gi))if(!/^(?:rgb|rgba|hsl|hsla|linear-gradient|radial-gradient|repeating-linear-gradient|repeating-radial-gradient|calc|min|max|clamp)$/i.test(f[1]))throw Error('CSS: недопустимая функция: '+f[1]);
-      if(/[!]/.test(value)&&!/\s*!important$/i.test(value))throw Error('CSS: неверный приоритет.');
-      if((value.match(/\(/g)||[]).length!==(value.match(/\)/g)||[]).length)throw Error('CSS: незакрытая функция.');
+      const checked=value.replace(/url\(\s*(?:"\/theme-background"|'\/theme-background'|\/theme-background)\s*\)/gi,'wallpaper');
+      if(!allowed.has(name)||!value||value.length>800)throw Error('CSS: недопустимое свойство: '+name);
+      if(frames&&!['opacity','transform','transform-origin','filter','color','background-color','background-position','background-size','box-shadow','text-shadow','border-color'].includes(name))throw Error('CSS: недопустимое свойство в keyframes: '+name);
+      if(name==='content'){
+        if(!/^(?:"[^"'{};<>\\]{0,80}"|'[^"'{};<>\\]{0,80}'|none|normal)$/u.test(value))throw Error('CSS: content допускает только короткий текст.');
+      }else{
+        if(!/^[\p{L}\d\s#.,%()'"+\-\/!]+$/u.test(checked)||/(?:url|expression|image-set|paint|element|attr|var)\s*\(/i.test(checked))throw Error('CSS: недопустимое значение: '+name);
+        if(checked!==value&&!['background','background-image'].includes(name))throw Error('CSS: URL разрешён только для фона.');
+        for(const f of checked.matchAll(/([a-z-]+)\s*\(/gi))if(!/^(?:rgb|rgba|hsl|hsla|linear-gradient|radial-gradient|repeating-linear-gradient|repeating-radial-gradient|calc|min|max|clamp|translate|translatex|translatey|scale|scalex|scaley|rotate|skew|skewx|skewy|brightness|contrast|saturate|grayscale|sepia|hue-rotate|blur|drop-shadow|cubic-bezier|steps)$/i.test(f[1]))throw Error('CSS: недопустимая функция: '+f[1]);
+        if(/[!]/.test(value)&&!/\s*!important$/i.test(value))throw Error('CSS: неверный приоритет.');
+        if((checked.match(/\(/g)||[]).length!==(checked.match(/\)/g)||[]).length)throw Error('CSS: незакрытая функция.');
+      }
       declarations.push(name+':'+value);
     }
     if(declarations.length)result.push(selectors.join(',')+'{'+declarations.join(';')+'}');
@@ -29,14 +37,58 @@ function safeCss(raw) {
   if(source.slice(end).trim()||!result.length)throw Error('CSS: проверьте скобки и свойства.');
   return result.join('\n');
 }
+function safeCss(raw) {
+  if(typeof raw!=='string'||raw.length>16000)throw Error('CSS: максимум 16 000 символов.');
+  const source=raw.replace(/\/\*[\s\S]*?\*\//g,'').trim();
+  if(/[\\<>\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(source))throw Error('CSS: недопустимые символы.');
+  let pos=0,count=0;
+  function block(mode,depth){
+    if(depth>2)throw Error('CSS: слишком глубокая вложенность.');
+    const out=[];
+    while(pos<source.length){
+      while(pos<source.length&&/\s/.test(source[pos]))pos++;
+      if(pos>=source.length)break;
+      if(source[pos]==='}'){if(!depth)throw Error('CSS: лишняя скобка.');pos++;return out.join('\n');}
+      const open=source.indexOf('{',pos);
+      if(open<0||source.slice(pos,open).includes('}'))throw Error('CSS: ожидается блок.');
+      const head=source.slice(pos,open).trim();pos=open+1;
+      if(++count>180)throw Error('CSS: максимум 180 правил.');
+      if(mode==='normal'&&/^@keyframes\s+[a-zA-Z_][\w-]{0,40}$/.test(head)){out.push(head+'{'+block('frames',depth+1)+'}');continue;}
+      if(mode==='normal'&&/^@media\s*\(\s*prefers-reduced-motion\s*:\s*(?:reduce|no-preference)\s*\)$/.test(head)){out.push(head+'{'+block('normal',depth+1)+'}');continue;}
+      if(head.startsWith('@'))throw Error('CSS: разрешены только @keyframes и @media (prefers-reduced-motion).');
+      const close=source.indexOf('}',pos);
+      if(close<0||source.slice(pos,close).includes('{'))throw Error('CSS: незакрытое правило.');
+      const body=source.slice(pos,close);pos=close+1;
+      if(!body.trim())continue;
+      if(mode==='frames'){
+        if(!head.split(',').every(t=>/^(?:from|to|(?:100|\d{1,2})(?:\.\d+)?%)$/.test(t.trim())))throw Error('CSS: неверная точка keyframes.');
+        const rule=validateFlat('x{'+body+'}',true);out.push(head+rule.slice(1));
+      }else out.push(validateFlat(head+'{'+body+'}'));
+    }
+    if(depth)throw Error('CSS: незакрытый блок.');
+    return out.join('\n');
+  }
+  return block('normal',0);
+}
 function createCommunity(d) {
   const {db,get,all,run,tx,esc,enc,auth,fail,need,id,field,form,act,inp,area,submit,panel,heading,line,link,btn,empty,send,redirect,isMod,isAdmin,notify,log,topicSQL,table,postHref,pageNum,pagination}=d;
   db.exec(`CREATE TABLE IF NOT EXISTS member_preferences(user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, theme TEXT NOT NULL DEFAULT 'classic', css TEXT NOT NULL DEFAULT '', specialty TEXT NOT NULL DEFAULT '', banner TEXT NOT NULL DEFAULT '#405e79', frame TEXT NOT NULL DEFAULT 'none', telegram TEXT NOT NULL DEFAULT '', github TEXT NOT NULL DEFAULT '');
   CREATE TABLE IF NOT EXISTS topic_tags(topic INTEGER NOT NULL REFERENCES topics(id) ON DELETE CASCADE, tag TEXT NOT NULL, PRIMARY KEY(topic,tag));
   CREATE INDEX IF NOT EXISTS topic_tags_tag ON topic_tags(tag,topic);
   CREATE TABLE IF NOT EXISTS solutions(topic INTEGER PRIMARY KEY REFERENCES topics(id) ON DELETE CASCADE, post INTEGER UNIQUE NOT NULL REFERENCES posts(id) ON DELETE CASCADE);
+  CREATE TABLE IF NOT EXISTS member_wallpapers(user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, mime TEXT NOT NULL, image BLOB NOT NULL);
   CREATE TABLE IF NOT EXISTS member_awards(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, badge TEXT NOT NULL, PRIMARY KEY(user_id,badge));`);
   const preferences=uid=>get('SELECT * FROM member_preferences WHERE user_id=?',uid)||{theme:'classic',css:'',specialty:'',banner:'#405e79',frame:'none',telegram:'',github:''};
+  const wallpaper=uid=>get('SELECT mime,image FROM member_wallpapers WHERE user_id=?',uid);
+  function decodeWallpaper(raw){
+    const m=raw.match(/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/);
+    if(!m)fail(400,'Допустимы PNG, JPEG и WebP.');
+    const b=Buffer.from(m[2],'base64');
+    if(b.length<12||b.length>2*1024*1024)fail(400,'Фон: максимум 2 МБ.');
+    const ok=m[1]==='image/png'?b.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex')):m[1]==='image/jpeg'?b[0]===255&&b[1]===216&&b[2]===255:b.toString('ascii',0,4)==='RIFF'&&b.toString('ascii',8,12)==='WEBP';
+    if(!ok)fail(400,'Содержимое не соответствует формату изображения.');
+    return {mime:m[1],image:b};
+  }
   const ensure=uid=>run('INSERT OR IGNORE INTO member_preferences(user_id) VALUES(?)',uid);
   const specialties=['Frontend','Backend','Fullstack','Python','C++','GameDev','DevOps','Security','AI/ML','Database','Open Source','Pawn / Lua','Mobile'];
   const manual={verified:'Verified Dev',mentor:'Mentor',expert:'Эксперт',bughunter:'Bug Hunter',founder:'Основатель сообщества'};
@@ -54,8 +106,8 @@ function createCommunity(d) {
   }
   function appearance(c){
     const u=auth(c),p=preferences(u.id);
-    const opts=[['classic','Классическая (стандартная)'],['dark','Тёмная'],['custom','Мой CSS']].map(([v,n])=>`<option value="${v}" ${p.theme===v?'selected':''}>${n}</option>`).join('');
-    send(c,'Моя тема',heading('Моя тема форума','Внешний вид меняется только для вашего аккаунта.')+panel('Настройки оформления',form(c,'/appearance',`<label for="theme">Тема</label><select name="theme" id="theme">${opts}</select><p>Можно менять фон, цвета, шрифты, границы и отступы обычным CSS. Код применяется поверх стандартной таблицы стилей. Внешние URL, @import, скрипты и произвольные ресурсы не поддерживаются.</p>${area('css','Пользовательский CSS',p.css,'maxlength="16000" spellcheck="false" class="css-editor"')}${submit('Применить тему')}`)+line(act(c,'/appearance/reset','Сбросить оформление')))+panel('Пример CSS',`<pre class="sample-css">${esc(example)}</pre>`)+line(link('/','Посмотреть форум после сохранения')+' · Страница настроек всегда открывается в стандартной теме, чтобы можно было восстановить оформление.'));
+    const opts=[['classic','CodeBoard (стандартная)'],['dark','Тёмная'],['custom','Мой CSS']].map(([v,n])=>`<option value="${v}" ${p.theme===v?'selected':''}>${n}</option>`).join('');
+    send(c,'Моя тема',heading('Моя тема форума','Внешний вид меняется только для вашего аккаунта.')+panel('Настройки оформления',form(c,'/appearance',`<label for="theme">Тема</label><select name="theme" id="theme">${opts}</select><p>Меняйте цвета, шрифты, фон, используйте градиенты, псевдоэлементы, @keyframes и animation. Внешние URL, @import и скрипты запрещены. Загруженный ниже фон доступен в CSS как url('/theme-background').</p>${area('css','Пользовательский CSS',p.css,'maxlength="16000" spellcheck="false" class="css-editor"')}${submit('Применить тему')}`)+line(act(c,'/appearance/reset','Сбросить оформление')))+panel('Фоновое изображение',form(c,'/appearance/wallpaper',`<label for="wallpaper-file">PNG, JPEG или WebP до 2 МБ</label><input id="wallpaper-file" type="file" accept="image/png,image/jpeg,image/webp"><input type="hidden" name="wallpaper" id="wallpaper-data"><small id="wallpaper-status">${wallpaper(u.id)?'Фон загружен.':'Фон ещё не загружен.'}</small>${submit('Загрузить фон')}`)+line(act(c,'/appearance/wallpaper/remove','Удалить фон'))+(wallpaper(u.id)?'<div class="wallpaper-preview"><img src="/theme-background" alt="Ваш фоновый рисунок"></div>':''))+panel('Пример CSS',`<pre class="sample-css">${esc(example)}</pre>`)+line(link('/','Посмотреть форум после сохранения')+' · Страница настроек всегда открывается в стандартной теме, чтобы можно было восстановить оформление.'));
   }
   function stats(uid){
     const s=get(`SELECT (SELECT count(*) FROM posts WHERE author=?) posts,(SELECT count(*) FROM topics WHERE author=?) topics,(SELECT count(*) FROM reputation r JOIN posts p ON p.id=r.post WHERE p.author=?) rep,(SELECT count(*) FROM solutions s JOIN posts p ON p.id=s.post WHERE p.author=?) solved,(SELECT cast(julianday('now')-julianday(joined) AS INTEGER) FROM users WHERE id=?) days`,uid,uid,uid,uid,uid);
@@ -139,7 +191,8 @@ function createCommunity(d) {
   }
   function getRoute(c,url){
     switch(url.pathname){
-      case '/theme.css':{const p=c.u?preferences(c.u.id):{theme:'classic',css:''};c.res.setHeader('Vary','Cookie');c.res.writeHead(200,{'Content-Type':'text/css; charset=utf-8','Cache-Control':'private, no-store'});let css='';try{css=p.theme==='dark'?dark:p.theme==='custom'?safeCss(p.css):'';}catch{}c.res.end(css);return true;}
+      case '/theme.css':{const p=c.u?preferences(c.u.id):{theme:'classic',css:''};c.res.setHeader('Vary','Cookie');c.res.writeHead(200,{'Content-Type':'text/css; charset=utf-8','Cache-Control':'private, no-store'});let css='';try{css=p.theme==='dark'?dark:p.theme==='custom'?safeCss(p.css):'';}catch{}c.res.end(css+(css?'\n@media (prefers-reduced-motion: reduce){*,*::before,*::after{animation:none!important;transition:none!important}}':''));return true;}
+      case '/theme-background':{if(!c.u)fail(404,'Фон не найден.');const img=need(wallpaper(c.u.id),'Фон не найден.');c.res.setHeader('Vary','Cookie');c.res.writeHead(200,{'Content-Type':img.mime,'Cache-Control':'private, no-store','Content-Disposition':'inline'});c.res.end(img.image);return true;}
       case '/appearance':appearance(c);return true;
       case '/community-profile':memberSettings(c);return true;
       case '/discover':discover(c,url);return true;
@@ -153,6 +206,8 @@ function createCommunity(d) {
   function postRoute(c,url,f,u){
     switch(url.pathname){
       case '/appearance':{const theme=field(f,'theme',10,1);if(!['classic','dark','custom'].includes(theme))fail(400,'Неизвестная тема.');let css;try{css=safeCss(field(f,'css',16000));}catch(e){fail(400,e.message);}tx(()=>{ensure(u.id);run('UPDATE member_preferences SET theme=?,css=? WHERE user_id=?',theme,css,u.id);});redirect(c,'/');return true;}
+      case '/appearance/wallpaper':{const img=decodeWallpaper(f.get('wallpaper')||'');run('INSERT INTO member_wallpapers VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET mime=excluded.mime,image=excluded.image',u.id,img.mime,img.image);redirect(c,'/appearance');return true;}
+      case '/appearance/wallpaper/remove':run('DELETE FROM member_wallpapers WHERE user_id=?',u.id);redirect(c,'/appearance');return true;
       case '/appearance/reset':tx(()=>{ensure(u.id);run("UPDATE member_preferences SET theme='classic',css='' WHERE user_id=?",u.id);});redirect(c,'/appearance');return true;
       case '/community-profile':{const specialty=field(f,'specialty',40),banner=field(f,'banner',7),fr=field(f,'frame',10),github=field(f,'github',39),telegram=field(f,'telegram',32);if(specialty&&!specialties.includes(specialty)||!/^#[0-9a-f]{6}$/i.test(banner)||!frameAllowed(stats(u.id),fr)||github&&!/^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/i.test(github)||telegram&&!/^[a-z0-9_]{5,32}$/i.test(telegram))fail(400,'Проверьте специализацию, цвет, рамку и ссылки.');tx(()=>{ensure(u.id);run('UPDATE member_preferences SET specialty=?,banner=?,frame=?,github=?,telegram=? WHERE user_id=?',specialty,banner,fr,github,telegram,u.id);});redirect(c,'/member/'+u.id);return true;}
       case '/topic/tags':{const t=need(get('SELECT * FROM topics WHERE id=?',id(f.get('topic'))));if((u.id!==t.author||t.locked)&&!isMod(c))fail(403,'Недостаточно прав.');const list=tags(field(f,'tags',150));tx(()=>setTags(t.id,list));redirect(c,'/topic/'+t.id);return true;}
