@@ -1,1 +1,13 @@
-{"name":"codeboard","version":"0.2.0","private":true,"engines":{"node":">=22.13.0"},"scripts":{"start":"node server.js","test":"node test.js","demo":"node server.js --demo"}}
+{
+  "name": "codeboard",
+  "version": "0.3.0",
+  "private": true,
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test.js",
+    "demo": "node server.js --demo"
+  }
+}
