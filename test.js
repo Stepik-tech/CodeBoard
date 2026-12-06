@@ -17,6 +17,17 @@ await alice.post('/appearance',{theme:'custom',css:'body{background:url(https://
 await alice.post('/appearance',{theme:'custom',css:'@import "https://evil.test";'},400);
 await alice.post('/appearance',{csrf:'wrong',theme:'dark'},403);
 await alice.post('/appearance',{theme:'dark',css:''});assert.match((await alice.get('/theme.css')).text,/#1b222a/);
+
+await alice.post('/appearance',{theme:'custom',css:'@keyframes glow{0%,100%{opacity:1}50%{opacity:.7}} .bar{animation:glow 4s infinite} body::before{content:"star";color:#abc} @media(prefers-reduced-motion:reduce){.bar{animation:none}}'});
+const animated=await alice.get('/theme.css');assert.match(animated.text,/@keyframes glow/);assert.match(animated.text,/animation:glow 4s infinite/);assert.match(animated.text,/prefers-reduced-motion/);
+await alice.post('/appearance',{theme:'custom',css:'@keyframes x{from{background-image:url(https://evil.test)}to{opacity:1}}'},400);
+await alice.post('/appearance',{theme:'custom',css:'@media all{body{color:red}}'},400);
+await alice.post('/appearance',{theme:'custom',css:'body{background:url("/theme-background")}'});
+await alice.post('/appearance/wallpaper',{wallpaper:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII='});
+const bg=await alice.get('/theme-background');assert.equal(bg.headers.get('content-type'),'image/png');assert.match(bg.headers.get('cache-control'),/no-store/);
+await bob.get('/theme-background',404);await guest.get('/theme-background',404);
+await alice.post('/appearance/wallpaper',{wallpaper:'data:image/svg+xml;base64,PHN2Zz4='},400);
+await alice.post('/appearance/wallpaper/remove',{});await alice.get('/theme-background',404);
 await alice.post('/appearance/reset',{});assert.equal((await alice.get('/theme.css')).text,'');
 await alice.get('/community-profile');await alice.post('/community-profile',{specialty:'Backend',banner:'#123456',frame:'gold'},400);
 await alice.post('/community-profile',{specialty:'Backend',banner:'#123456',frame:'none',github:'AliceDev',telegram:'alice_dev'});

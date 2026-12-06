@@ -20,3 +20,55 @@
 .css-editor{min-height:300px}.sample-css{margin:0;padding:14px;background:#f4f7fa;border:0}
 .formbody p{margin:6px 0 12px;line-height:1.6}.cb-badges .cb-badge{overflow-wrap:anywhere}
 @media(max-width:680px){.postuser .cb-badge{font-size:9px;padding:1px 3px}.css-editor{min-height:240px}}
+
+/* Refined classic: same forum hierarchy, compact tables and threaded posts. */
+html{background:#e8edf2}
+body{font:13px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Tahoma,Arial,sans-serif;background:linear-gradient(180deg,#e1e8ef,#eef2f5 320px);color:#293b4b}
+button,input,textarea,select{font:inherit}
+.wrap{max-width:1180px;padding:22px 18px 36px}
+.mast{padding:22px 22px;background:#f8fafc;border:1px solid #bdcad6;border-bottom:0;border-radius:6px 6px 0 0}
+.brand h1{font:bold 30px Georgia,serif;letter-spacing:-.7px}
+.brand h1 a{color:inherit}.brand p{font-size:12px}
+.logo{width:44px;height:44px;background:#3d5973;border-color:#314a62;box-shadow:none;border-radius:5px}
+.nav{background:#38536c;border-color:#304b63;min-height:44px;padding:3px 7px;gap:1px}
+.nav a{font-size:12px;padding:9px 10px;border-right-color:#597086}
+.nav a:hover{background:#4b657d}
+.crumb{padding:10px 12px;border-radius:0 0 4px 4px;font-size:12px;background:#f8fafc}
+.heading{margin:22px 0 10px}.heading h2{font-size:19px;letter-spacing:-.25px}.heading .sub{font-size:12px}
+.panel{border-color:#b3c2d0;border-radius:5px;overflow:hidden;margin-bottom:16px;box-shadow:0 1px 2px #182f4210}
+.bar{background:linear-gradient(#496882,#3a566f);padding:10px 13px;font-size:13px;border-bottom-color:#3a566f}
+.tbl th{background:#e2e9f0;padding:9px 10px;color:#4a6074;font-size:11px;font-weight:600}
+.tbl td{background:#f8fafc;padding:11px 10px;border-color:#d4dde5}
+.tbl tr:nth-child(even) td{background:#f0f4f8}
+.tbl tbody tr:hover td{background:#e9f0f7}
+.forumtitle,.topic-title{font-size:14px}.forumcell{gap:12px}
+.desc,.last,.rank,.postmeta,.postuser,.footer{font-size:12px}
+.num{font-variant-numeric:tabular-nums}
+.folder{width:26px;height:21px;flex-basis:26px;box-shadow:none;border-radius:3px;background:linear-gradient(#f6e5ad,#d5b66a)}
+.folder.blue{box-shadow:none}
+.post{grid-template-columns:172px minmax(0,1fr);background:#fdfefe}
+.postuser{padding:16px 13px;background:#e9eff5}
+.postmeta{background:#f0f4f8;padding:9px 12px}
+.message{font-size:14px;line-height:1.75;padding:16px}
+.message pre{font-size:13px;border-radius:3px;background:#f4f7fa;padding:12px}
+.quote{border-radius:3px;border-left:3px solid #91a6b8}
+.postactions{padding:9px 12px}
+button,.buttonlink{background:#f8fafc;border-color:#9bafc1;padding:6px 11px;border-radius:4px}
+button:hover,.buttonlink:hover{background:#e5edf5}
+.primary{background:#405f7c;border-color:#344f68;color:#fff}
+.primary:hover{background:#4d708e;color:#fff}
+input,textarea,select{border-color:#b1bfcc;border-radius:3px;padding:8px;background:#fff}
+.formbody{padding:16px;background:#f6f8fa}.formbody label{font-size:13px}
+.profileline{background:#f5f8fb;padding:12px 14px}
+.statbody,.empty{background:#f5f8fb;padding:14px}
+.cb-badge,.cb-tag{border-radius:3px;font-size:11px}
+.css-editor{min-height:340px;tab-size:4;line-height:1.6}
+.wallpaper-preview{background:#e2e9ef;padding:12px}.wallpaper-preview img{max-width:100%;max-height:300px;display:block;margin:auto;object-fit:contain}
+button:disabled{opacity:.55;cursor:not-allowed}
+@media(max-width:680px){
+  .wrap{padding:7px}.mast{padding:12px}.nav a{font-size:11px;padding:7px 8px}
+  .heading h2{font-size:17px}.tbl td{padding:9px 5px}.tbl th{padding:7px 5px}
+  .forumtitle,.topic-title{font-size:12px}.desc,.last,.postuser{font-size:10px}
+  .post{grid-template-columns:90px minmax(0,1fr)}.postuser{padding:8px}.message{font-size:13px;padding:10px}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
