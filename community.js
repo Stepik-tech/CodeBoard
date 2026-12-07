@@ -1,4 +1,5 @@
 'use strict';
+const badgeArt=require('./badges');
 function validateFlat(raw, frames=false) {
   if(typeof raw!=='string'||raw.length>16000) throw Error('CSS: максимум 16 000 символов.');
   const source=raw.replace(/\/\*[\s\S]*?\*\//g,'').trim();
@@ -105,7 +106,11 @@ function createCommunity(d) {
   .cb-artbadge,.cb-badge,.cb-tag{background:#293b4b;color:#d5e0ec;border-color:#536b80}
   .profile-metrics div,.profile-identity .avatar,.popover-bottom{border-color:#485866}
   .nav a.nav-current,.nav a:hover{background:#314c65;color:#fff}
-  .join-strip p,.account-summary p,.account-mini p,.profile-metrics span,.rail-stats span{color:#b6c8d8}`);
+  .join-strip p,.account-summary p,.account-mini p,.profile-metrics span,.rail-stats span{color:#b6c8d8}
+  .forum-main .panel .bar,.forum-rail .bar,.postuser,.badge-library-item{background:#26313c;color:#cbd5df;border-color:#485866}
+  .badge-library-item span,.desc,.last{color:#b6c8d8}
+  .forum-main .panel .section-icon{background:#314c65;color:#d9e8f5}
+  .account-popover .account-main-link{background:#314c65;color:#d9e8f5}`);
   const example='html, body { background: #18212b; color: #dce5ef; font-family: Verdana, Arial, sans-serif; }\n.panel, .tbl td, .tbl tr:nth-child(even) td { background: #253444; color: #dce5ef; border-color: #43566b; }\na { color: #9dc9ff; }\n.message { font-size: 14px; }';
   function themeLink(c){
     const p=(c.req?.url||'').split('?')[0];if(!c.u||p==='/appearance')return '';
@@ -129,7 +134,7 @@ function createCommunity(d) {
     return a;
   }
   function badges(uid,limit=99){
-    const a=awards(uid).slice(0,limit);return a.length?'<div class="cb-badges">'+a.map(([k,n,icon])=>`<span class="cb-badge cb-${k}" title="${esc(n)}">${icon} ${esc(n)}</span>`).join('')+'</div>':'';
+    const a=awards(uid).slice(0,limit);return a.length?'<div class="cb-badges">'+a.map(([k,n,icon])=>{const key=badgeArt.keyFor(k==='staff'?'staff':k==='tech'?'specialty':k==='manual'?'manual':'earned',n);return key?`<img class="cb-banner" src="/badges/${key}.svg" width="180" height="36" alt="${esc(n)}" title="${esc(n+(k==='tech'?' — выбранная специализация':''))}">`:`<span class="cb-badge cb-${k}" title="${esc(n)}">${icon} ${esc(n)}</span>`;}).join('')+'</div>':'';
   }
   function frameAllowed(s,f){return f==='none'||f==='bronze'&&s.posts>=1||f==='silver'&&s.rep>=10||f==='gold'&&s.solved>=10;}
   function frame(uid){const s=stats(uid),f=preferences(uid).frame;return frameAllowed(s,f)?f:'none';}
@@ -205,7 +210,7 @@ function createCommunity(d) {
       case '/discover':discover(c,url);return true;
       case '/leaders':send(c,'Рейтинг',heading('Рейтинг участников','Полезность, а не количество сообщений')+panel('Неделя: благодарности и решения к сообщениям за последние 7 дней',leaderRows(true))+panel('За всё время',leaderRows(false)));return true;
       case '/welcome':auth(c);send(c,'Добро пожаловать',heading('Добро пожаловать в CodeBoard')+panel('Начните с трёх шагов',line(link('/settings','1. Заполните профиль'))+line(link('/appearance','2. Выберите тему или напишите свой CSS'))+line(link('/discover','3. Найдите обсуждение')))+line(btn('/','На форум')));return true;
-      case '/awards':send(c,'Достижения',heading('Достижения')+panel('Автоматические',line('Первый пост, 10 тем, 100 / 1000 сообщений, 10 / 50 благодарностей, 1 / 10 решений, год на форуме. Значки рассчитываются по текущим данным.'))+panel('Специализация и особые знаки',line('Специализацию выбирает участник. Подтверждённые особые награды назначает только администрация: '+esc(Object.values(manual).join(', '))))+(c.u?panel('Ваши значки',line(badges(c.u.id)||'Пока нет значков.')):''));return true;
+      case '/awards':{const names={staff:'Команда форума',earned:'Достижения',manual:'Особые награды',specialty:'Специализации'};send(c,'Награды',heading('Награды')+Object.entries(names).map(([group,name])=>panel(name,'<div class="badge-library">'+badgeArt.CATALOG.filter(v=>v[2]===group).map(v=>`<div class="badge-library-item"><img class="cb-banner" src="/badges/${v[0]}.svg" width="180" height="36" alt="${esc(v[1])}"><span>${esc(v[6])}</span></div>`).join('')+'</div>')).join('')+(c.u?panel('Ваши значки',line(badges(c.u.id)||'Пока нет значков.')):''));return true;}
       default:return false;
     }
   }
