@@ -106,7 +106,11 @@ function createCommunity(d) {
   .cb-artbadge,.cb-badge,.cb-tag{background:#293b4b;color:#d5e0ec;border-color:#536b80}
   .profile-metrics div,.profile-identity .avatar,.popover-bottom{border-color:#485866}
   .nav a.nav-current,.nav a:hover{background:#314c65;color:#fff}
-  .join-strip p,.account-summary p,.account-mini p,.profile-metrics span,.rail-stats span{color:#b6c8d8}`);
+  .join-strip p,.account-summary p,.account-mini p,.profile-metrics span,.rail-stats span{color:#b6c8d8}
+  .forum-main .panel .bar,.forum-rail .bar,.postuser,.badge-library-item{background:#26313c;color:#cbd5df;border-color:#485866}
+  .badge-library-item span,.desc,.last{color:#b6c8d8}
+  .forum-main .panel .section-icon{background:#314c65;color:#d9e8f5}
+  .account-popover .account-main-link{background:#314c65;color:#d9e8f5}`);
   const example='html, body { background: #18212b; color: #dce5ef; font-family: Verdana, Arial, sans-serif; }\n.panel, .tbl td, .tbl tr:nth-child(even) td { background: #253444; color: #dce5ef; border-color: #43566b; }\na { color: #9dc9ff; }\n.message { font-size: 14px; }';
   function themeLink(c){
     const p=(c.req?.url||'').split('?')[0];if(!c.u||p==='/appearance')return '';
