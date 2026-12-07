@@ -17,3 +17,8 @@ if(wallpaperInput){
   });
   form.addEventListener('submit',e=>{if(!hidden.value)e.preventDefault();});
 }
+
+/* Native details menus work without JavaScript; enhance dismissal. */
+const accountMenus=[...document.querySelectorAll('.account-menu,.quick-login')];
+document.addEventListener('pointerdown',e=>{for(const menu of accountMenus)if(menu.open&&!menu.contains(e.target))menu.open=false;});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')for(const menu of accountMenus)if(menu.open){menu.open=false;menu.querySelector('summary').focus();}});
