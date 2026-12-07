@@ -98,7 +98,14 @@ function createCommunity(d) {
   .bar,.nav{background:#314c65;color:#fff;border-color:#485866}
   .tbl th,.tbl td,.tbl tr:nth-child(even) td,.post,.postuser,.postmeta,.quote,.message pre,.pager a,.pager b{background:#202b35;color:#cbd5df;border-color:#485866}
   .brand h1,.brand p,.mastside,.desc,.muted,.rank,.sub,.num,.footer,.heading h2,.formbody label,.formbody small,.statbody strong,.signature{color:#b6c8d8}
-  input,textarea,select,button,.buttonlink{background:#293b4b;color:#e3edf6;border-color:#536b80}`);
+  input,textarea,select,button,.buttonlink{background:#293b4b;color:#e3edf6;border-color:#536b80}
+  .mast,.account-popover,.account-trigger,.header-icon,.header-search,.join-strip,.forum-rail .profileline,.tbl tbody tr:hover td,.profile-identity,.profile-metrics,.rail-stats{background:#26313c;color:#cbd5df;border-color:#485866}
+  .account-links a,.rail-links a,.profile-name h2,.profile-metrics b,.rail-stats b,.join-strip h3,.bar a,.account-summary h2,.brand h1,.header-search input{color:#b6c8d8}
+  .account-main-link,.account-links a:hover,.rail-links a:hover,.section-icon,.badge-palette span{background:#314c65;color:#d9e8f5;border-color:#485866}
+  .cb-artbadge,.cb-badge,.cb-tag{background:#293b4b;color:#d5e0ec;border-color:#536b80}
+  .profile-metrics div,.profile-identity .avatar,.popover-bottom{border-color:#485866}
+  .nav a.nav-current,.nav a:hover{background:#314c65;color:#fff}
+  .join-strip p,.account-summary p,.account-mini p,.profile-metrics span,.rail-stats span{color:#b6c8d8}`);
   const example='html, body { background: #18212b; color: #dce5ef; font-family: Verdana, Arial, sans-serif; }\n.panel, .tbl td, .tbl tr:nth-child(even) td { background: #253444; color: #dce5ef; border-color: #43566b; }\na { color: #9dc9ff; }\n.message { font-size: 14px; }';
   function themeLink(c){
     const p=(c.req?.url||'').split('?')[0];if(!c.u||p==='/appearance')return '';
@@ -137,7 +144,7 @@ function createCommunity(d) {
     const social=[p.github?link('https://github.com/'+enc(p.github),'GitHub: '+p.github):'',p.telegram?link('https://t.me/'+enc(p.telegram),'Telegram: @'+p.telegram):''].filter(Boolean).join(' · ');
     const best=all('SELECT p.id,p.body,t.title,count(r.user_id) likes FROM posts p JOIN topics t ON t.id=p.topic LEFT JOIN reputation r ON r.post=p.id WHERE p.author=? GROUP BY p.id HAVING count(r.user_id)>0 OR EXISTS(SELECT 1 FROM solutions s WHERE s.post=p.id) ORDER BY EXISTS(SELECT 1 FROM solutions s WHERE s.post=p.id) DESC,likes DESC,p.id DESC LIMIT 10',u.id);
     const color=/^#[0-9a-f]{6}$/i.test(p.banner)?p.banner:'#405e79';
-    return panel('Статус и достижения',`<div class="cb-profile-banner" style="background:${color}"></div><div class="formbody"><p><b>Уровень ${s.level}</b> · Опыт ${s.xp} · Решений ${s.solved} · Дней на форуме ${Math.max(0,s.days||0)}</p><p>Опыт = полученные благодарности + 5 за принятое решение.</p>${badges(u.id)||empty('Пока нет достижений.')}${social?'<p>'+social+'</p>':''}</div>`)+panel('Полезные ответы',best.map(x=>line(link(postHref(x.id),x.title)+' · +'+x.likes+'<p>'+esc(x.body.slice(0,180))+'</p>')).join('')||empty('Пока нет полезных ответов.'));
+    return panel('Статус и достижения',`<div class="formbody"><p><b>Уровень ${s.level}</b> · Опыт ${s.xp} · Решений ${s.solved} · Дней на форуме ${Math.max(0,s.days||0)}</p><p>Опыт = полученные благодарности + 5 за принятое решение.</p>${badges(u.id)||empty('Пока нет достижений.')}${social?'<p>'+social+'</p>':''}</div>`)+panel('Полезные ответы',best.map(x=>line(link(postHref(x.id),x.title)+' · +'+x.likes+'<p>'+esc(x.body.slice(0,180))+'</p>')).join('')||empty('Пока нет полезных ответов.'));
   }
   function tags(raw){
     const list=[...new Set(raw.split(',').map(x=>x.trim().toLocaleLowerCase('ru')).filter(Boolean))];
