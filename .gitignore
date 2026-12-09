@@ -1,5 +1,4 @@
-data/
-demo-data/
 node_modules/
-*.sqlite*
 .env
+*.log
+.DS_Store

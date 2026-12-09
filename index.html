@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#244b70">
+  <meta name="description" content="Личная учебная база по экзамену Forge Engine: 96 вопросов, объяснения и тесты.">
+  <title>Forge Board — учебный форум</title>
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+  <div class="page-shell">
+    <header class="site-header">
+      <div class="header-topline">
+        <span>FORGE ENGINE · KNOWLEDGE BOARD</span>
+        <span class="header-date" id="headerDate">Учебная сессия</span>
+      </div>
+      <div class="brand-row">
+        <a class="brand" href="#home" aria-label="Forge Board — главная">
+          <span class="brand-mark">F</span>
+          <span class="brand-copy"><strong>FORGE BOARD</strong><small>личная база подготовки к экзамену</small></span>
+        </a>
+        <div class="header-status"><span class="status-light"></span> Учебный режим активен</div>
+      </div>
+      <nav class="main-nav" aria-label="Основная навигация">
+        <a href="#home" data-nav="home" class="active">Главная</a>
+        <a href="#forum" data-nav="forum">Форум</a>
+        <a href="#tests" data-nav="tests">Тесты</a>
+        <a href="#progress" data-nav="progress">Мой прогресс</a>
+        <a href="#about" data-nav="about">О проекте</a>
+      </nav>
+    </header>
+
+    <div class="toolbar-row">
+      <div class="breadcrumbs" id="breadcrumbs"><span>Главная</span><b>›</b><span>Учебный форум</span></div>
+      <form class="search-form" id="searchForm" role="search">
+        <label class="sr-only" for="globalSearch">Поиск по вопросам</label>
+        <input id="globalSearch" type="search" placeholder="Поиск по 96 вопросам…" autocomplete="off">
+        <button type="submit">Найти</button>
+      </form>
+    </div>
+
+    <div class="layout-grid">
+      <main id="mainContent" class="main-content" tabindex="-1"></main>
+      <aside class="sidebar" id="sidebar">
+        <section class="side-panel">
+          <h3>Учебный профиль</h3>
+          <div class="profile-mini">
+            <div class="avatar avatar-blue">F</div>
+            <div><strong>Студент</strong><small>Подготовка к Forge 5.1.5</small></div>
+          </div>
+          <div class="side-progress"><div class="side-progress-label"><span>Изучено</span><strong id="sideLearned">0 / 96</strong></div><div class="progress-track"><i id="sideProgressFill"></i></div></div>
+          <div class="side-stats"><div><strong id="sideAttempts">0</strong><small>тестов</small></div><div><strong id="sideBest">—</strong><small>лучший результат</small></div></div>
+        </section>
+
+        <section class="side-panel">
+          <h3>Быстрый переход</h3>
+          <ul class="side-links">
+            <li><a href="#tests" data-action="start-quick"><span class="tiny-icon icon-test">?</span> Быстрая тренировка</a></li>
+            <li><a href="#tests" data-action="start-exam"><span class="tiny-icon icon-exam">!</span> Полный экзамен</a></li>
+            <li><a href="#progress"><span class="tiny-icon icon-progress">✓</span> Мои результаты</a></li>
+            <li><a href="#forum" data-action="unlearned"><span class="tiny-icon icon-folder">▣</span> Неизученные темы</a></li>
+          </ul>
+        </section>
+
+        <section class="side-panel side-note">
+          <h3>Подсказка</h3>
+          <p>Не заучивай абзац целиком. Прочитай тему, закрой ответ и попробуй объяснить смысл своими словами.</p>
+        </section>
+
+        <div class="sidebar-footer">Forge Board v1.0<br>Локальное сохранение прогресса</div>
+      </aside>
+    </div>
+
+    <footer class="site-footer">
+      <div>Forge Board © 2026 · Личная учебная база</div>
+      <div><a href="#about">Информация</a><span>·</span><a href="#progress">Прогресс</a><span>·</span><a href="#tests">Экзамен</a></div>
+    </footer>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="data/questions.js"></script>
+  <script src="assets/app.js"></script>
+</body>
+</html>

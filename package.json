@@ -1,13 +1,12 @@
 {
-  "name": "codeboard",
-  "version": "0.6.0",
+  "name": "forge-board",
+  "version": "1.0.0",
   "private": true,
-  "engines": {
-    "node": ">=22.13.0"
-  },
   "scripts": {
     "start": "node server.js",
-    "test": "node test.js",
-    "demo": "node server.js --demo"
+    "test": "node test.js"
+  },
+  "engines": {
+    "node": ">=18"
   }
 }

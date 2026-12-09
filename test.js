@@ -1,50 +1,25 @@
 'use strict';
-const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{spawn,spawnSync}=require('node:child_process'),{DatabaseSync}=require('node:sqlite');
-const dir=fs.mkdtempSync(path.join(os.tmpdir(),'codeboard-test-'));let server,base;const env={...process.env,CODEBOARD_DATA:dir,PORT:'0',HOST:'127.0.0.1',SECURE_COOKIE:'0'};
-function start(){return new Promise((resolve,reject)=>{server=spawn(process.execPath,['server.js'],{cwd:__dirname,env});server.stderr.on('data',d=>process.stderr.write(d));server.on('error',reject);server.once('exit',code=>reject(Error('Server exited: '+code)));server.stdout.on('data',d=>{const m=String(d).match(/http:\/\/127\.0\.0\.1:(\d+)/);if(m){base='http://127.0.0.1:'+m[1];resolve();}});});}
-async function stop(){if(server&&!server.killed){await new Promise(r=>{server.once('exit',r);server.kill();});}}
-let passed=0;
-class Client{cookie='';csrf='';async request(url,method='GET',fields={},expected=200){const headers={};if(this.cookie)headers.Cookie=this.cookie;if(method==='POST')headers['Content-Type']='application/x-www-form-urlencoded';const r=await fetch(base+url,{method,headers,redirect:'manual',body:method==='POST'?new URLSearchParams({csrf:this.csrf,...fields}):undefined});const sc=r.headers.get('set-cookie');if(sc)this.cookie=sc.split(';')[0];const text=await r.text();const csrf=text.match(/name="csrf" value="([a-f0-9]+)"/);if(csrf)this.csrf=csrf[1];assert.equal(r.status,expected,`${method} ${url}: ${text.slice(0,2000)}`);passed++;return {text,location:r.headers.get('location'),headers:r.headers};}get(u,e=200){return this.request(u,'GET',{},e);}post(u,f,e=303){return this.request(u,'POST',f,e);}}
-async function register(c,name){await c.get('/register');await c.post('/register',{name,email:name+'@example.test',password:'Testpass1234',rules:'1'});await c.get('/settings');}
-(async()=>{try{await start();const alice=new Client(),bob=new Client(),eve=new Client(),guest=new Client();assert.match((await guest.get('/')).text,/Web-разработка/);await guest.get('/login');await guest.post('/new',{forum:'web',title:'Unauthorized',body:'x'},401);await register(alice,'Alice');await register(bob,'Bob');await register(eve,'Eve');
-await alice.get('/appearance');await alice.post('/appearance',{theme:'custom',css:'body { background: #18212b; font-family: Verdana, Arial; }'});
-assert.match((await alice.get('/')).text,/href="\/theme.css"/);
-assert.doesNotMatch((await bob.get('/')).text,/href="\/theme.css"/);
-const style=await alice.get('/theme.css');assert.match(style.text,/#18212b/);assert.match(style.headers.get('cache-control'),/no-store/);
-assert.equal((await bob.get('/theme.css')).text,'');
-assert.doesNotMatch((await alice.get('/appearance')).text,/href="\/theme.css"/);
-await alice.post('/appearance',{theme:'custom',css:'body{background:url(https://evil.test)}'},400);
-await alice.post('/appearance',{theme:'custom',css:'@import "https://evil.test";'},400);
-await alice.post('/appearance',{csrf:'wrong',theme:'dark'},403);
-await alice.post('/appearance',{theme:'dark',css:''});assert.match((await alice.get('/theme.css')).text,/#1b222a/);
-
-await alice.post('/appearance',{theme:'custom',css:'@keyframes glow{0%,100%{opacity:1}50%{opacity:.7}} .bar{animation:glow 4s infinite} body::before{content:"star";color:#abc} @media(prefers-reduced-motion:reduce){.bar{animation:none}}'});
-const animated=await alice.get('/theme.css');assert.match(animated.text,/@keyframes glow/);assert.match(animated.text,/animation:glow 4s infinite/);assert.match(animated.text,/prefers-reduced-motion/);
-await alice.post('/appearance',{theme:'custom',css:'@keyframes x{from{background-image:url(https://evil.test)}to{opacity:1}}'},400);
-await alice.post('/appearance',{theme:'custom',css:'@media all{body{color:red}}'},400);
-await alice.post('/appearance',{theme:'custom',css:'body{background:url("/theme-background")}'});
-await alice.post('/appearance/wallpaper',{wallpaper:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII='});
-const bg=await alice.get('/theme-background');assert.equal(bg.headers.get('content-type'),'image/png');assert.match(bg.headers.get('cache-control'),/no-store/);
-await bob.get('/theme-background',404);await guest.get('/theme-background',404);
-await alice.post('/appearance/wallpaper',{wallpaper:'data:image/svg+xml;base64,PHN2Zz4='},400);
-await alice.post('/appearance/wallpaper/remove',{});await alice.get('/theme-background',404);
-await alice.post('/appearance/reset',{});assert.equal((await alice.get('/theme.css')).text,'');
-await alice.get('/community-profile');await alice.post('/community-profile',{specialty:'Backend',banner:'#123456',frame:'gold'},400);
-await alice.post('/community-profile',{specialty:'Backend',banner:'#123456',frame:'none',github:'AliceDev',telegram:'alice_dev'});
-assert.match((await guest.get('/member/1')).text,/GitHub: AliceDev/);
-await guest.get('/awards');await guest.get('/leaders');
-await guest.post('/register',{name:'alice',email:'other@example.test',password:'Testpass1234',rules:'1'},409);await alice.post('/settings',{color:'#123456',title:'Разработчик',location:'Москва',skills:'Pawn, Lua',website:'https://example.test/',bio:'<script>alert(1)</script>',signature:'Моя подпись',avatar:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII='});let profile=await guest.get('/member/1');assert.match(profile.text,/Моя подпись/);assert.match(profile.text,/&lt;script&gt;alert/);assert.doesNotMatch(profile.text,/Alice@example/);const av=await guest.get('/avatar/1');assert.equal(av.headers.get('content-type'),'image/png');await alice.post('/settings',{color:'#123456',website:'javascript:alert(1)'},400);await alice.post('/new',{csrf:'wrong',forum:'web',title:'Новая тема',body:'abc'},403);const t=await alice.post('/new',{forum:'web',title:'Тестовая тема',tags:'javascript, node.js',body:'[b]Привет[/b]\n[code]<script>alert(1)</script>[/code]'});assert.equal(t.location,'/topic/1');let view=await bob.get('/topic/1');assert.match(view.text,/<b>Привет<\/b>/);assert.match(view.text,/<pre>&lt;script&gt;/);await bob.post('/reply',{topic:'1',quote:'1',body:'Ответ Боба'});
-assert.match((await guest.get('/discover?tag=javascript')).text,/Тестовая тема/);
-assert.match((await guest.get('/discover?filter=unanswered')).text,/Найдено тем: 0/);
-await bob.post('/topic/tags',{topic:'1',tags:'forged'},403);
-await alice.post('/topic/tags',{topic:'1',tags:'javascript, sqlite'});
-await bob.post('/solution',{topic:'1',post:'2'},403);
-await alice.post('/solution',{topic:'1',post:'1'},400);
-await alice.post('/solution',{topic:'1',post:'2'});
-assert.match((await guest.get('/discover?filter=solved')).text,/Тестовая тема/);
-assert.match((await guest.get('/member/2')).text,/Первое решение/);
-assert.match((await guest.get('/topic/1')).text,/Принятое решение/);
-await alice.post('/solution',{topic:'1',post:'2'});assert.match((await guest.get('/discover?filter=solved')).text,/Найдено тем: 0/);
-await alice.post('/solution',{topic:'1',post:'2'});
-await bob.post('/admin/badge',{name:'Bob',badge:'verified',op:'grant'},403);
-assert.match((await alice.get('/notifications')).text,/Bob ответил/);await bob.post('/like',{post:'1'});assert.match((await guest.get('/member/1')).text,/Репутация: 1/);await alice.post('/like',{post:'1'},400);await bob.post('/bookmark',{topic:'1'});assert.match((await bob.get('/bookmarks')).text,/Тестовая тема/);await bob.post('/subscribe',{topic:'1'});assert.match((await bob.get('/subscriptions')).text,/Тестовая тема/);assert.match((await guest.get('/search?q='+encodeURIComponent('ТЕСТОВАЯ'))).text,/Найдено тем: 1/);await bob.post('/edit',{post:'1',body:'forged',title:'forged'},403);await alice.post('/edit',{post:'1',body:'Изменено',title:'Тема после правки'});assert.match((await bob.get('/topic/1')).text,/Тема после правки/);await bob.post('/message',{to:'Alice',subject:'Секрет',body:'Личное сообщение'});await eve.get('/message/1',404);assert.match((await alice.get('/message/1')).text,/Личное сообщение/);await bob.post('/report',{post:'1',reason:'Тест жалобы'});await bob.post('/report',{post:'1',reason:'Повтор'},409);await bob.get('/moderation',403);await bob.post('/mod/topic',{topic:'1',op:'lock'},403);const promote=spawnSync(process.execPath,['server.js','--promote','Alice'],{cwd:__dirname,env,encoding:'utf8'});assert.equal(promote.status,0,promote.stderr);assert.match((await alice.get('/moderation')).text,/Тест жалобы/);await alice.post('/admin/badge',{name:'Bob',badge:'verified',op:'grant'});assert.match((await guest.get('/member/2')).text,/Verified Dev/);await alice.post('/admin/badge',{name:'Bob',badge:'verified',op:'revoke'});assert.doesNotMatch((await guest.get('/member/2')).text,/Verified Dev/);await alice.post('/mod/report',{report:'1'});await alice.post('/mod/topic',{topic:'1',op:'pin'});await alice.post('/mod/topic',{topic:'1',op:'lock'});await bob.post('/reply',{topic:'1',body:'Обход блокировки'},403);await alice.post('/admin/forum',{slug:'rust',category:'Программирование',name:'Rust',description:'Rust language'});await guest.get('/forum/rust');await alice.post('/mod/topic',{topic:'1',op:'move',forum:'rust'});assert.match((await guest.get('/forum/rust')).text,/Тема после правки/);await alice.post('/admin/user',{name:'Bob',op:'moderator'});await bob.get('/moderation');await bob.post('/admin/user',{name:'Eve',op:'ban'},403);await alice.post('/admin/user',{name:'Eve',op:'ban'});await eve.post('/new',{forum:'web',title:'Test title',body:'test'},403);await eve.get('/login');await eve.post('/login',{name:'Eve',password:'Testpass1234'},401);await alice.post('/password',{current:'Testpass1234',password:'NewPass12345'});await alice.get('/settings');await alice.post('/logout',{});await alice.get('/login');await alice.post('/login',{name:'Alice',password:'NewPass12345'});await alice.get('/settings');await alice.post('/appearance',{theme:'custom',css:'body{color:#abcdef}'});await stop();await start();assert.match((await alice.get('/theme.css')).text,/#abcdef/);assert.match((await guest.get('/discover?filter=solved')).text,/Тема после правки/);assert.match((await guest.get('/topic/1')).text,/Тема после правки/);assert.match((await alice.get('/member/1')).text,/Моя подпись/);await alice.get('/settings');await alice.post('/delete',{kind:'topic',id:'1'});await guest.get('/topic/1',404);await stop();const d=new DatabaseSync(path.join(dir,'forum.sqlite'));assert.equal(d.prepare('PRAGMA integrity_check').get().integrity_check,'ok');assert.equal(d.prepare('PRAGMA foreign_key_check').all().length,0);assert.notEqual(d.prepare('SELECT password FROM users WHERE name=?').get('Alice').password,'NewPass12345');d.close();console.log(`PASS: ${passed} HTTP checks; restart persistence; database integrity and foreign keys.`);}catch(e){console.error(e);process.exitCode=1;}finally{await stop();fs.rmSync(dir,{recursive:true,force:true});}})();
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+const read = f => fs.readFileSync(path.join(__dirname,f),'utf8');
+const sandbox = {window:{}};
+vm.runInNewContext(read('data/questions.js'),sandbox);
+const {questions,groups} = sandbox.window.FORGE_STUDY_DATA;
+assert.equal(questions.length,96);
+assert.equal(groups.length,9);
+assert.equal(new Set(questions.map(q=>q.id)).size,96);
+for(const [prefix,count] of [['Д',24],['Э',72]]) {
+  for(let i=1;i<=count;i++) assert.ok(questions.some(q=>q.id===prefix+'-'+String(i).padStart(2,'0')));
+}
+for(const g of groups) {
+  assert.equal(questions.filter(q=>q.group===g.id).length,g.count);
+}
+for(const q of questions) {
+  assert.ok(q.title.trim()&&q.answer.trim()&&q.summary.trim(),q.id);
+  assert.ok(groups.some(g=>g.id===q.group),q.id);
+}
+new vm.Script(read('assets/app.js'));
+for(const f of ['assets/style.css','assets/app.js','data/questions.js']) assert.ok(read('index.html').includes(f),f);
+console.log('PASS: 96 unique questions, 9 sections, assets and JavaScript syntax.');
