@@ -9,37 +9,133 @@
 
   const QUESTIONS = DATA.questions;
   const GROUPS = DATA.groups;
-  const STORAGE_KEY = 'forge-board-progress-v1';
+  const LEGACY_STORAGE_KEY = 'forge-board-progress-v1';
+  const STORAGE_PREFIX = 'forge-board-progress-v2:';
+  const storageKey = userId => STORAGE_PREFIX + String(userId || 'guest');
   const main = document.getElementById('mainContent');
   const breadcrumbs = document.getElementById('breadcrumbs');
   const toastNode = document.getElementById('toast');
   let toastTimer = null;
+  let progressSyncTimer = null;
+  let currentUser = null;
   let currentSearch = '';
   let activeQuiz = null;
   let lastQuizResult = null;
 
-  const state = loadState();
+  let state = loadState('guest');
 
-  function loadState() {
+  function loadState(userId = 'guest') {
     try {
-      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+      const raw = localStorage.getItem(storageKey(userId)) ||
+        (userId === 'guest' ? localStorage.getItem(LEGACY_STORAGE_KEY) : null) || '{}';
+      const saved = JSON.parse(raw);
       return {
-        learned: Array.isArray(saved.learned) ? saved.learned : [],
-        attempts: Array.isArray(saved.attempts) ? saved.attempts : [],
-        lastWrongIds: Array.isArray(saved.lastWrongIds) ? saved.lastWrongIds : []
+        learned: Array.isArray(saved.learned) ? [...new Set(saved.learned)] : [],
+        attempts: Array.isArray(saved.attempts) ? saved.attempts.slice(0, 30) : [],
+        lastWrongIds: Array.isArray(saved.lastWrongIds) ? [...new Set(saved.lastWrongIds)] : []
       };
     } catch (_) {
       return { learned: [], attempts: [], lastWrongIds: [] };
     }
   }
 
+  function normalizeProgress(saved) {
+    const source = saved && typeof saved === 'object' ? saved : {};
+    return {
+      learned: Array.isArray(source.learned) ? [...new Set(source.learned.filter(id => getQuestion(id)))].slice(0, 96) : [],
+      attempts: Array.isArray(source.attempts) ? source.attempts.slice(0, 30) : [],
+      lastWrongIds: Array.isArray(source.lastWrongIds) ? [...new Set(source.lastWrongIds.filter(id => getQuestion(id)))].slice(0, 96) : []
+    };
+  }
+
+  async function syncProgressNow() {
+    if (!currentUser) return false;
+    try {
+      const response = await fetch('/api/progress', {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify(state)
+      });
+      if (response.ok) return true;
+      if (response.status !== 401) showToast('Не удалось синхронизировать прогресс с сервером.');
+      return false;
+    } catch (_) {
+      showToast('Нет соединения: прогресс пока сохранён только на этом устройстве.');
+      return false;
+    }
+  }
+
+  function scheduleProgressSync() {
+    clearTimeout(progressSyncTimer);
+    progressSyncTimer = setTimeout(syncProgressNow, 450);
+  }
+
+  function updateAccountUI(user) {
+    const name = user && user.displayName ? user.displayName : 'Участник';
+    const initial = name.trim().charAt(0).toLocaleUpperCase('ru') || 'U';
+    document.getElementById('accountName').textContent = name;
+    document.getElementById('accountInitial').textContent = initial;
+    document.getElementById('sideUserName').textContent = name;
+    document.getElementById('sideAvatar').textContent = initial;
+  }
+
+  async function enterPortal(user) {
+    currentUser = user;
+    const guestState = loadState('guest');
+    state = loadState(user.id);
+    let serverReached = false;
+    let guestStateCanBeCleared = false;
+    try {
+      const response = await fetch('/api/progress', { credentials: 'same-origin', headers: { 'Accept': 'application/json' } });
+      if (response.ok) {
+        serverReached = true;
+        const payload = await response.json();
+        if (payload.progress) {
+          state = normalizeProgress(payload.progress);
+          guestStateCanBeCleared = true;
+        } else {
+          const hasAccountProgress = state.learned.length || state.attempts.length || state.lastWrongIds.length;
+          const hasGuestProgress = guestState.learned.length || guestState.attempts.length || guestState.lastWrongIds.length;
+          if (!hasAccountProgress && hasGuestProgress) state = guestState;
+          guestStateCanBeCleared = await syncProgressNow();
+        }
+      }
+    } catch (_) {
+      // Keep this account's browser copy available when the server is temporarily unreachable.
+    }
+    try { localStorage.setItem(storageKey(user.id), JSON.stringify(state)); } catch (_) {}
+    if (serverReached && guestStateCanBeCleared) {
+      try {
+        localStorage.removeItem(storageKey('guest'));
+        localStorage.removeItem(LEGACY_STORAGE_KEY);
+      } catch (_) {}
+    }
+    updateAccountUI(user);
+    document.getElementById('authGate').hidden = true;
+    document.getElementById('appShell').hidden = false;
+    document.body.classList.add('portal-entering');
+    updateSidebar();
+    renderRoute();
+    setTimeout(() => document.body.classList.remove('portal-entering'), 650);
+  }
+
+  function leavePortal() {
+    currentUser = null;
+    clearTimeout(progressSyncTimer);
+    document.getElementById('appShell').hidden = true;
+    document.getElementById('authGate').hidden = false;
+    document.body.classList.remove('portal-entering');
+  }
+
   function saveState() {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      localStorage.setItem(storageKey(currentUser ? currentUser.id : 'guest'), JSON.stringify(state));
     } catch (_) {
-      showToast('Браузер не разрешил сохранить прогресс.');
+      showToast('Браузер не разрешил сохранить локальную копию прогресса.');
     }
     updateSidebar();
+    if (currentUser) scheduleProgressSync();
   }
 
   function escapeHTML(value) {
@@ -85,7 +181,13 @@
     document.getElementById('sideLearned').textContent = `${learned} / ${QUESTIONS.length}`;
     document.getElementById('sideProgressFill').style.width = `${Math.round(learned / QUESTIONS.length * 100)}%`;
     document.getElementById('sideAttempts').textContent = attempts;
-    document.getElementById('sideBest').textContent = attempts ? `${best}%` : '—';
+    document.getElementById('sideBest').textContent = attempts ? String(best) + '%' : '—';
+    const activity = document.getElementById('sideActivity');
+    if (activity) {
+      activity.innerHTML = state.attempts.slice(0, 3).map(attempt =>
+        `<a href="#progress"><strong>${escapeHTML(attempt.title || 'Тестирование')}</strong><br>${escapeHTML(formatDate(new Date(attempt.date)))} · ${Number(attempt.percent) || 0}%</a>`
+      ).join('') || '<span>Пока нет завершённых тестов.</span>';
+    }
   }
 
   function statsHTML() {
@@ -109,45 +211,53 @@
         <span class="forum-desc">${escapeHTML(group.description)}</span></div>
       </div></td>
       <td class="forum-topics">${count}</td>
-      <td class="forum-posts">${count * 2}</td>
-      <td class="forum-last"><a class="last-post-title" href="#thread/${latest.id}">${escapeHTML(latest.id)} · ${escapeHTML(latest.title)}</a><span class="last-post-meta">Последнее сообщение · Forge Tutor</span></td>
+      <td class="forum-posts">${count}</td>
+      <td class="forum-last"><a class="last-post-title" href="#thread/${latest.id}">${escapeHTML(latest.id)} · ${escapeHTML(latest.title)}</a><span class="last-post-meta">Учебный материал</span></td>
     </tr>`;
   }
 
   function renderHome() {
     updateNav('home');
-    setBreadcrumb([{ label: 'Главная' }, { label: 'Учебный форум' }]);
+    setBreadcrumb([{ label: 'Forge Engine' }, { label: 'Обучение и подготовка' }]);
+    const admission = GROUPS.find(group => group.id === 'admission');
+    const course = GROUPS.filter(group => group.id !== 'admission');
     const learned = state.learned.length;
+    const latestAttempt = state.attempts[0];
     main.innerHTML = `
-      <section class="welcome-box">
-        <h1>Добро пожаловать на Forge Board</h1>
-        <p>Твоя личная учебная база по теоретическому экзамену Forge Engine. Материал разбит на форумные разделы и отдельные темы — как в старых технических сообществах.</p>
-        <p>Открывай тему, разбирай объяснение и отмечай её как изученную. Когда будешь готов — переходи к тренировкам и экзамену.</p>
-        <div class="welcome-meta"><span>Версия материала: <strong>Forge 5.1.5</strong></span><span>Вопросов: <strong>96</strong></span><span>Разделов: <strong>9</strong></span><span>Изучено: <strong>${learned}/96</strong></span></div>
-        <div class="quick-actions"><a class="button" href="#forum">Перейти к форуму</a><a class="button secondary" href="#tests">Начать тестирование</a></div>
+      <section class="home-heading">
+        <div>
+          <div class="home-eyebrow">УЧЕБНЫЙ ПОРТАЛ · FORGE ENGINE 5.1.5</div>
+          <h1>Обучение и подготовка</h1>
+          <p>96 вопросов · 9 разделов · ${learned} тем изучено</p>
+        </div>
+        <div class="home-heading-action"><a class="button" href="#tests">Перейти к тестированию →</a></div>
       </section>
-      ${statsHTML()}
-      <section class="panel">
-        <h2 class="panel-heading">Форум знаний <small>Все экзаменационные разделы</small></h2>
+      ${admission ? `<section class="panel">
+        <h2 class="panel-heading">Основы и допуск <small>24 базовых вопроса</small></h2>
         <div class="panel-body" style="padding:0">
-          <table class="forum-table"><thead><tr><th class="forum-main">Раздел</th><th class="forum-topics">Темы</th><th class="forum-posts">Сообщ.</th><th class="forum-last">Последняя тема</th></tr></thead>
-          <tbody>${GROUPS.map(groupRow).join('')}</tbody></table>
+          <table class="forum-table"><thead><tr><th class="forum-main">Раздел</th><th class="forum-topics">Темы</th><th class="forum-posts">Сообщения</th><th class="forum-last">Последняя тема</th></tr></thead>
+          <tbody>${groupRow(admission)}</tbody></table>
+        </div>
+      </section>` : ''}
+      <section class="panel">
+        <h2 class="panel-heading">Основной курс <small>8 разделов · 72 вопроса</small></h2>
+        <div class="panel-body" style="padding:0">
+          <table class="forum-table"><thead><tr><th class="forum-main">Раздел</th><th class="forum-topics">Темы</th><th class="forum-posts">Сообщения</th><th class="forum-last">Последняя тема</th></tr></thead>
+          <tbody>${course.map(groupRow).join('')}</tbody></table>
         </div>
       </section>
       <section class="panel">
-        <h2 class="panel-heading">С чего начать <small>Совет по подготовке</small></h2>
-        <div class="panel-body">
-          <p class="panel-intro">Не пытайся проглотить все 96 вопросов за один вечер. Лучше пройти раздел, закрыть объяснения и своими словами восстановить смысл.</p>
-          <ol style="margin:0;padding-left:20px;color:#596f82;line-height:1.9">
-            <li>Начни с раздела «Допуск» — это базовые понятия.</li>
-            <li>Затем проходи восемь основных тематических разделов по порядку.</li>
-            <li>После каждого раздела решай тест по его вопросам.</li>
-            <li>В конце пройди полный экзамен и повтори темы, где ошибся.</li>
-          </ol>
+        <h2 class="panel-heading">Тестирование <small>Выбери формат проверки знаний</small></h2>
+        <div class="quick-test-list">
+          <a class="quick-test-row" href="#tests"><strong>Тесты по разделам</strong><small>Проверка каждой темы отдельно</small><span class="quick-arrow">›</span></a>
+          <a class="quick-test-row" href="#tests" data-action="start-quick"><strong>Тренировка</strong><small>10 случайных вопросов</small><span class="quick-arrow">›</span></a>
+          <a class="quick-test-row" href="#tests" data-action="start-admission"><strong>Допуск</strong><small>24 базовых вопроса</small><span class="quick-arrow">›</span></a>
+          <a class="quick-test-row" href="#tests" data-action="start-exam"><strong>Итоговый экзамен</strong><small>20 вопросов из всей базы</small><span class="quick-arrow">›</span></a>
         </div>
-      </section>`;
+      </section>
+      ${latestAttempt ? `<div class="panel-intro">Последняя попытка: <strong>${escapeHTML(latestAttempt.title)}</strong> · ${latestAttempt.percent}% · ${escapeHTML(formatDate(new Date(latestAttempt.date)))}</div>` : ''}
+    `;
   }
-
   function renderForum() {
     updateNav('forum');
     setBreadcrumb([{ label: 'Главная', href: '#home' }, { label: 'Форум' }]);
@@ -395,7 +505,7 @@
     const best = state.attempts.reduce((max, attempt) => Math.max(max, attempt.percent || 0), 0);
     const avg = state.attempts.length ? Math.round(state.attempts.reduce((sum, attempt) => sum + attempt.percent, 0) / state.attempts.length) : 0;
     main.innerHTML = `
-      <section class="welcome-box"><h1>Мой прогресс</h1><p>Здесь сохраняется история изучения и тестов на этом устройстве. Для хранения используется локальная память браузера.</p></section>
+      <section class="welcome-box"><h1>Мой прогресс</h1><p>Отметки изучения и результаты тестов привязаны к твоей учётной записи и синхронизируются с сервером.</p></section>
       <div class="progress-summary"><div class="stat-box"><strong>${learned}/96</strong><span>изучено тем</span></div><div class="stat-box"><strong>${best ? best + '%' : '—'}</strong><span>лучший тест</span></div><div class="stat-box"><strong>${avg ? avg + '%' : '—'}</strong><span>средний результат</span></div></div>
       <section class="panel"><h2 class="panel-heading">Прогресс по разделам <small>Отмечай темы после изучения</small></h2><div class="panel-body" style="padding:0"><table class="progress-table"><thead><tr><th>Раздел</th><th>Изучено</th><th>Всего</th><th>Прогресс</th></tr></thead><tbody>${GROUPS.map(group => { const qs = groupQuestions(group.id); const done = qs.filter(q => isLearned(q.id)).length; return `<tr><td><a href="#section/${group.id}">${escapeHTML(group.title)}</a></td><td>${done}</td><td>${qs.length}</td><td><span class="status-pill ${done === qs.length ? 'done' : ''}">${Math.round(done / qs.length * 100)}%</span></td></tr>`; }).join('')}</tbody></table></div></section>
       <section class="panel"><h2 class="panel-heading">История тестирования <small>${state.attempts.length} попыток</small></h2><div class="panel-body" style="padding:0">
@@ -410,7 +520,7 @@
     main.innerHTML = `
       <section class="welcome-box"><h1>О Forge Board</h1><p>Это личная учебная площадка для подготовки к теоретическому экзамену по Forge Engine. Она не заменяет исходный документ, а превращает его в удобную базу тем и тестов.</p></section>
       <section class="panel"><h2 class="panel-heading">Состав учебной базы</h2><div class="panel-body">
-        <ul style="margin:0;padding-left:20px;color:#596f82;line-height:1.9"><li>24 вопроса допуска — базовые понятия Forge.</li><li>72 основных вопроса — восемь тематических разделов по девять вопросов.</li><li>Каждый вопрос содержит объяснение из предоставленного файла.</li><li>Тесты используют все 96 тем и автоматически собирают варианты ответов.</li><li>Прогресс и история попыток хранятся в localStorage текущего браузера.</li></ul>
+        <ul style="margin:0;padding-left:20px;color:#5d7181;line-height:1.9"><li>24 вопроса допуска и 72 основных вопроса в восьми разделах.</li><li>Каждая тема содержит исходный вопрос и подробное объяснение.</li><li>Доступны тренировки, тест допуска, тесты по разделам и итоговый экзамен.</li><li>Прогресс и история попыток синхронизируются с учётной записью через сервер.</li></ul>
         <p class="answer-note" style="margin-top:12px">Важно: тестовые варианты сформированы из кратких выдержек ответов из документа. Если вопрос спорный или непонятный, открывай форумную тему и сверяйся с полным объяснением. Содержание не является независимой технической проверкой Forge Engine.</p>
       </div></section>
       <section class="panel"><h2 class="panel-heading">Источник</h2><div class="panel-body"><p><strong>${escapeHTML(DATA.source.title)}</strong></p><p>${escapeHTML(DATA.source.edition)}</p><p>Материал перенесён из загруженного файла «ответы.docx». Полные объяснения сохранены в исходной формулировке.</p></div></section>`;
@@ -487,7 +597,9 @@
   });
 
   document.getElementById('headerDate').textContent = formatDate();
-  window.addEventListener('hashchange', renderRoute);
+  window.addEventListener('hashchange', () => {
+    if (currentUser) renderRoute();
+  });
   updateSidebar();
-  renderRoute();
+  window.ForgeAuth.start(enterPortal, leavePortal);
 })();

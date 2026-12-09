@@ -3,83 +3,175 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#244b70">
-  <meta name="description" content="Личная учебная база по экзамену Forge Engine: 96 вопросов, объяснения и тесты.">
-  <title>Forge Board — учебный форум</title>
+  <meta name="theme-color" content="#40586f">
+  <meta name="description" content="Внутренняя база знаний Forge Engine: учебные материалы, тесты и подготовка к экзамену.">
+  <title>Forge Engine — учебный портал</title>
   <link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
-  <div class="page-shell">
-    <header class="site-header">
-      <div class="header-topline">
-        <span>FORGE ENGINE · KNOWLEDGE BOARD</span>
-        <span class="header-date" id="headerDate">Учебная сессия</span>
-      </div>
-      <div class="brand-row">
-        <a class="brand" href="#home" aria-label="Forge Board — главная">
-          <span class="brand-mark">F</span>
-          <span class="brand-copy"><strong>FORGE BOARD</strong><small>личная база подготовки к экзамену</small></span>
+  <section id="authGate" class="auth-gate" aria-label="Вход в Forge Engine">
+    <div class="auth-window">
+      <header class="auth-brandline">
+        <a class="brand auth-brand" href="#" aria-label="Forge Engine">
+          <span class="brand-mark" aria-hidden="true">F</span>
+          <span class="brand-copy"><strong>Forge Engine</strong><small>Внутренний учебный портал</small></span>
         </a>
-        <div class="header-status"><span class="status-light"></span> Учебный режим активен</div>
+        <span class="auth-access-label">ВНУТРЕННИЙ ДОСТУП</span>
+      </header>
+      <div class="auth-layout">
+        <section class="auth-info">
+          <span class="auth-eyebrow">KNOWLEDGE BASE · TRAINING · EXAMS</span>
+          <h1>Рабочее пространство проекта</h1>
+          <p>Материалы, обсуждения и проверка знаний собраны в одном месте. Войди, чтобы продолжить обучение и сохранить свой прогресс.</p>
+          <div class="auth-facts">
+            <div><strong>96</strong><span>вопросов</span></div>
+            <div><strong>9</strong><span>разделов</span></div>
+            <div><strong>5</strong><span>форматов тестов</span></div>
+          </div>
+          <div class="auth-info-note"><span class="info-dot"></span> Доступ к учебным материалам после авторизации</div>
+        </section>
+        <section class="auth-card" aria-label="Форма авторизации">
+          <div class="auth-card-heading">
+            <div>
+              <h2 id="authTitle">Вход в систему</h2>
+              <p id="authSubtitle">Используй свою учётную запись Forge Engine.</p>
+            </div>
+          </div>
+          <div class="auth-tabs" role="tablist" aria-label="Способ доступа">
+            <button type="button" class="active" data-auth-mode="login" role="tab" aria-selected="true">Вход</button>
+            <button type="button" data-auth-mode="register" role="tab" aria-selected="false">Регистрация</button>
+          </div>
+          <div id="authNotice" class="auth-notice" hidden></div>
+          <form id="loginForm" class="auth-form" novalidate>
+            <label class="form-field">
+              <span>Электронная почта</span>
+              <input id="loginEmail" name="email" type="email" autocomplete="username" placeholder="name@company.com" maxlength="254" required>
+              <small class="field-error" data-error-for="loginEmail"></small>
+            </label>
+            <label class="form-field">
+              <span>Пароль</span>
+              <input id="loginPassword" name="password" type="password" autocomplete="current-password" placeholder="Введите пароль" required>
+              <small class="field-error" data-error-for="loginPassword"></small>
+            </label>
+            <div id="loginFeedback" class="auth-feedback" aria-live="polite"></div>
+            <button class="auth-submit" type="submit">Войти в портал <span aria-hidden="true">→</span></button>
+            <p class="auth-footnote">При входе прогресс обучения загружается из учётной записи.</p>
+          </form>
+          <form id="registerForm" class="auth-form" novalidate hidden>
+            <label class="form-field">
+              <span>Имя или рабочий псевдоним</span>
+              <input id="registerName" name="displayName" type="text" autocomplete="name" placeholder="Например, Alex Morgan" minlength="2" maxlength="40" required>
+              <small class="field-error" data-error-for="registerName"></small>
+            </label>
+            <label class="form-field">
+              <span>Электронная почта</span>
+              <input id="registerEmail" name="email" type="email" autocomplete="email" placeholder="name@company.com" maxlength="254" required>
+              <small class="field-error" data-error-for="registerEmail"></small>
+            </label>
+            <label class="form-field">
+              <span>Пароль</span>
+              <input id="registerPassword" name="password" type="password" autocomplete="new-password" placeholder="Не менее 10 символов" minlength="10" maxlength="128" required>
+              <span class="password-meter" id="passwordMeter" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+              <small class="field-hint">10+ символов, верхний и нижний регистр, цифра и спецсимвол.</small>
+              <small class="field-error" data-error-for="registerPassword"></small>
+            </label>
+            <label class="form-field">
+              <span>Повтори пароль</span>
+              <input id="registerConfirm" name="confirmPassword" type="password" autocomplete="new-password" placeholder="Повтори пароль" required>
+              <small class="field-error" data-error-for="registerConfirm"></small>
+            </label>
+            <div id="registerFeedback" class="auth-feedback" aria-live="polite"></div>
+            <button class="auth-submit" type="submit">Создать учётную запись <span aria-hidden="true">→</span></button>
+            <p class="auth-footnote">Данные учётной записи хранятся на сервере. Пароль сохраняется в виде криптографического хеша.</p>
+          </form>
+          <section id="authSuccess" class="auth-success" hidden aria-live="polite">
+            <div class="success-mark"><span>✓</span></div>
+            <h2 id="successTitle">Доступ подтверждён</h2>
+            <p id="successText">Подготавливаем твоё рабочее пространство…</p>
+            <div class="success-loading"><i></i></div>
+          </section>
+        </section>
+      </div>
+      <footer class="auth-footer"><span>Forge Engine</span><span>Внутреннее использование · Учебная среда</span></footer>
+    </div>
+  </section>
+
+  <div class="page-shell" id="appShell" hidden>
+    <header class="site-header">
+      <div class="brand-row">
+        <a class="brand" href="#home" aria-label="Forge Engine — главная">
+          <span class="brand-mark" aria-hidden="true">F</span>
+          <span class="brand-copy"><strong>Forge Engine</strong><small>Внутренний учебный портал</small></span>
+        </a>
+        <div class="header-account" id="headerAccount">
+          <span class="account-avatar" id="accountInitial">U</span>
+          <span class="account-copy"><strong id="accountName">Участник</strong><small>Участник проекта</small></span>
+          <button type="button" class="logout-button" data-auth-logout>Выйти</button>
+        </div>
       </div>
       <nav class="main-nav" aria-label="Основная навигация">
-        <a href="#home" data-nav="home" class="active">Главная</a>
-        <a href="#forum" data-nav="forum">Форум</a>
-        <a href="#tests" data-nav="tests">Тесты</a>
+        <a href="#home" data-nav="home" class="active">Форум</a>
+        <a href="#forum" data-nav="forum">База знаний</a>
+        <a href="#tests" data-nav="tests">Тестирование</a>
         <a href="#progress" data-nav="progress">Мой прогресс</a>
-        <a href="#about" data-nav="about">О проекте</a>
+        <a href="#about" data-nav="about">О платформе</a>
       </nav>
     </header>
 
     <div class="toolbar-row">
-      <div class="breadcrumbs" id="breadcrumbs"><span>Главная</span><b>›</b><span>Учебный форум</span></div>
-      <form class="search-form" id="searchForm" role="search">
-        <label class="sr-only" for="globalSearch">Поиск по вопросам</label>
-        <input id="globalSearch" type="search" placeholder="Поиск по 96 вопросам…" autocomplete="off">
-        <button type="submit">Найти</button>
-      </form>
+      <div class="breadcrumbs" id="breadcrumbs"><span>Forge Engine</span><b>›</b><span>Учебный форум</span></div>
+      <div class="toolbar-tools">
+        <span class="header-date" id="headerDate"></span>
+        <form class="search-form" id="searchForm" role="search">
+          <label class="sr-only" for="globalSearch">Поиск по вопросам</label>
+          <input id="globalSearch" type="search" placeholder="Поиск по учебной базе…" autocomplete="off">
+          <button type="submit" aria-label="Найти">Найти</button>
+        </form>
+      </div>
     </div>
 
     <div class="layout-grid">
       <main id="mainContent" class="main-content" tabindex="-1"></main>
       <aside class="sidebar" id="sidebar">
         <section class="side-panel">
-          <h3>Учебный профиль</h3>
+          <h3>Мой профиль</h3>
           <div class="profile-mini">
-            <div class="avatar avatar-blue">F</div>
-            <div><strong>Студент</strong><small>Подготовка к Forge 5.1.5</small></div>
+            <div class="avatar avatar-blue" id="sideAvatar">U</div>
+            <div><strong id="sideUserName">Участник</strong><small>Forge Engine · 5.1.5</small></div>
           </div>
-          <div class="side-progress"><div class="side-progress-label"><span>Изучено</span><strong id="sideLearned">0 / 96</strong></div><div class="progress-track"><i id="sideProgressFill"></i></div></div>
-          <div class="side-stats"><div><strong id="sideAttempts">0</strong><small>тестов</small></div><div><strong id="sideBest">—</strong><small>лучший результат</small></div></div>
+          <div class="side-progress">
+            <div class="side-progress-label"><span>Изучено тем</span><strong id="sideLearned">0 / 96</strong></div>
+            <div class="progress-track"><i id="sideProgressFill"></i></div>
+          </div>
+          <div class="side-stats">
+            <div><strong id="sideAttempts">0</strong><small>тестов пройдено</small></div>
+            <div><strong id="sideBest">—</strong><small>лучший результат</small></div>
+          </div>
         </section>
-
         <section class="side-panel">
-          <h3>Быстрый переход</h3>
+          <h3>Быстрое тестирование</h3>
           <ul class="side-links">
-            <li><a href="#tests" data-action="start-quick"><span class="tiny-icon icon-test">?</span> Быстрая тренировка</a></li>
-            <li><a href="#tests" data-action="start-exam"><span class="tiny-icon icon-exam">!</span> Полный экзамен</a></li>
-            <li><a href="#progress"><span class="tiny-icon icon-progress">✓</span> Мои результаты</a></li>
-            <li><a href="#forum" data-action="unlearned"><span class="tiny-icon icon-folder">▣</span> Неизученные темы</a></li>
+            <li><a href="#tests" data-action="start-quick"><span class="tiny-icon icon-test">10</span> Тренировка · 10 вопросов</a></li>
+            <li><a href="#tests" data-action="start-admission"><span class="tiny-icon icon-exam">24</span> Допуск · 24 вопроса</a></li>
+            <li><a href="#tests" data-action="start-exam"><span class="tiny-icon icon-progress">96</span> Полный экзамен</a></li>
+            <li><a href="#progress"><span class="tiny-icon icon-folder">↗</span> История результатов</a></li>
           </ul>
         </section>
-
         <section class="side-panel side-note">
-          <h3>Подсказка</h3>
-          <p>Не заучивай абзац целиком. Прочитай тему, закрой ответ и попробуй объяснить смысл своими словами.</p>
+          <h3>Последняя активность</h3>
+          <div id="sideActivity" class="side-activity"><span>Пока нет завершённых тестов.</span></div>
         </section>
-
-        <div class="sidebar-footer">Forge Board v1.0<br>Локальное сохранение прогресса</div>
+        <div class="sidebar-footer">Учебные материалы · Forge Engine 5.1.5</div>
       </aside>
     </div>
 
     <footer class="site-footer">
-      <div>Forge Board © 2026 · Личная учебная база</div>
-      <div><a href="#about">Информация</a><span>·</span><a href="#progress">Прогресс</a><span>·</span><a href="#tests">Экзамен</a></div>
+      <div>Forge Engine · Внутренняя база знаний</div>
+      <div><a href="#about">О платформе</a><span>·</span><a href="#progress">Мой прогресс</a><span>·</span><a href="#tests">Тестирование</a></div>
     </footer>
   </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script src="data/questions.js"></script>
-  <script src="assets/app.js"></script>
+  <script src="assets/auth.js"></script>
 </body>
 </html>
