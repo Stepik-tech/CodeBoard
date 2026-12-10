@@ -3,3 +3,6 @@ Early access: project workspaces, accounts, tasks, invitation links, shared disc
 
 ## 0.2.0
 Project overview, editable project metadata, searchable project list, file library and task counters. All data is persisted in the same database. GitHub repository links remain manual.
+
+## 0.3.0
+Account profile, avatar, saved theme, session controls, inline media and on-demand public GitHub repository data. Existing task data is retained; task counters are removed from main overview. No OAuth or Railway monitoring yet. Account fields are private to the signed-in user; no public profile directory yet.
