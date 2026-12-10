@@ -1,304 +1,62 @@
 'use strict';
-
-const http = require('node:http');
-const fs = require('node:fs/promises');
-const path = require('node:path');
-const crypto = require('node:crypto');
-const { promisify } = require('node:util');
-const { Pool } = require('pg');
-const { normalizeEmail, validateRegistration, sanitizeProgress } = require('./auth-core');
-
-const scrypt = promisify(crypto.scrypt);
-const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const BODY_LIMIT = 16 * 1024;
-const pool = process.env.DATABASE_URL ? new Pool({
-  connectionString: process.env.DATABASE_URL,
-  ssl: process.env.PGSSL === 'true' ? { rejectUnauthorized: false } : undefined,
-  max: 10,
-  idleTimeoutMillis: 30000,
-  connectionTimeoutMillis: 5000
-}) : null;
-let dbReady = false;
-const rateBuckets = new Map();
-
-const routes = new Map([
-  ['/', ['index.html', 'text/html; charset=utf-8']],
-  ['/index.html', ['index.html', 'text/html; charset=utf-8']],
-  ['/assets/style.css', ['assets/style.css', 'text/css; charset=utf-8']],
-  ['/assets/app.js', ['assets/app.js', 'text/javascript; charset=utf-8']],
-  ['/assets/auth.js', ['assets/auth.js', 'text/javascript; charset=utf-8']],
-  ['/data/questions.js', ['data/questions.js', 'text/javascript; charset=utf-8']]
-]);
-
-function sendJson(res, status, payload) {
-  const body = JSON.stringify(payload);
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Length': Buffer.byteLength(body) });
-  res.end(body);
-}
-
-function readJson(req) {
-  return new Promise((resolve, reject) => {
-    const type = String(req.headers['content-type'] || '').toLowerCase();
-    if (!type.startsWith('application/json')) return reject(Object.assign(new Error('Ожидается JSON.'), { status: 415 }));
-    let body = '';
-    req.on('data', chunk => {
-      body += chunk;
-      if (Buffer.byteLength(body) > BODY_LIMIT) {
-        reject(Object.assign(new Error('Слишком большой запрос.'), { status: 413 }));
-        req.destroy();
-      }
-    });
-    req.on('end', () => {
-      try { resolve(JSON.parse(body || '{}')); }
-      catch (_) { reject(Object.assign(new Error('Некорректный JSON.'), { status: 400 })); }
-    });
-    req.on('error', reject);
-  });
-}
-
-function getCookie(req, name) {
-  const header = String(req.headers.cookie || '');
-  for (const part of header.split(';')) {
-    const index = part.indexOf('=');
-    if (index < 0) continue;
-    if (part.slice(0, index).trim() === name) return decodeURIComponent(part.slice(index + 1).trim());
-  }
-  return '';
-}
-
-function setSessionCookie(res, token, maxAge) {
-  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
-  res.setHeader('Set-Cookie', 'forge_session=' + encodeURIComponent(token) + '; HttpOnly; SameSite=Lax; Path=/; Max-Age=' + maxAge + secure);
-}
-
-function clearSessionCookie(res) {
-  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
-  res.setHeader('Set-Cookie', 'forge_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0' + secure);
-}
-
-function rateLimited(req, key, limit, windowMs) {
-  const ip = req.socket.remoteAddress || 'unknown';
-  const bucketKey = ip + ':' + key;
-  const now = Date.now();
-  let bucket = rateBuckets.get(bucketKey);
-  if (!bucket || now - bucket.start > windowMs) bucket = { start: now, count: 0 };
-  bucket.count += 1;
-  rateBuckets.set(bucketKey, bucket);
-  if (rateBuckets.size > 5000) {
-    for (const [k, value] of rateBuckets) if (now - value.start > windowMs) rateBuckets.delete(k);
-  }
-  return bucket.count > limit;
-}
-
-async function hashPassword(password) {
-  const salt = crypto.randomBytes(16);
-  const derived = await scrypt(password, salt, 64, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
-  return salt.toString('base64url') + '.' + Buffer.from(derived).toString('base64url');
-}
-
-async function verifyPassword(password, stored) {
-  const parts = String(stored || '').split('.');
-  if (parts.length !== 2) return false;
-  try {
-    const salt = Buffer.from(parts[0], 'base64url');
-    const expected = Buffer.from(parts[1], 'base64url');
-    const actual = Buffer.from(await scrypt(password, salt, expected.length, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }));
-    return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
-  } catch (_) { return false; }
-}
-
-async function createSession(user, res) {
-  const token = crypto.randomBytes(32).toString('base64url');
-  const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-  const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
-  await pool.query('INSERT INTO forge_sessions(token_hash, user_id, expires_at) VALUES ($1, $2, $3)', [tokenHash, user.id, expiresAt]);
-  setSessionCookie(res, token, Math.floor(SESSION_TTL_MS / 1000));
-}
-
-async function findSessionUser(req) {
-  if (!dbReady) return null;
-  const token = getCookie(req, 'forge_session');
-  if (!token || token.length > 128) return null;
-  const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-  const result = await pool.query(
-    'SELECT u.id, u.display_name AS "displayName", u.email FROM forge_sessions s JOIN forge_users u ON u.id = s.user_id WHERE s.token_hash = $1 AND s.expires_at > NOW()',
-    [tokenHash]
-  );
-  return result.rows[0] || null;
-}
-
-function requireDatabase(res) {
-  if (!pool || !dbReady) {
-    sendJson(res, 503, { error: 'auth_unavailable', message: 'База учётных записей пока не подключена.' });
-    return false;
-  }
-  return true;
-}
-
-async function handleApi(req, res, pathname) {
-  res.setHeader('Cache-Control', 'no-store');
-  if (pathname === '/api/health' && (req.method === 'GET' || req.method === 'HEAD')) {
-    return sendJson(res, 200, { status: 'ok', authEnabled: Boolean(pool), databaseReady: dbReady });
-  }
-
-  if (pathname === '/api/me' && req.method === 'GET') {
-    if (!pool) return sendJson(res, 200, { authEnabled: false, databaseReady: false, user: null });
-    if (!dbReady) return sendJson(res, 200, { authEnabled: true, databaseReady: false, user: null });
-    const user = await findSessionUser(req);
-    return sendJson(res, 200, { authEnabled: true, databaseReady: true, user });
-  }
-
-  if (pathname === '/api/register' && req.method === 'POST') {
-    if (!requireDatabase(res)) return;
-    const body = await readJson(req);
-    const validation = validateRegistration(body);
-    if (!validation.valid) return sendJson(res, 400, { error: 'validation_failed', errors: validation.errors });
-    if (rateLimited(req, 'register', 8, 15 * 60 * 1000)) return sendJson(res, 429, { error: 'rate_limited' });
-    const user = { id: crypto.randomUUID(), displayName: validation.values.displayName, email: validation.values.email };
-    const passwordHash = await hashPassword(validation.values.password);
-    try {
-      await pool.query(
-        'INSERT INTO forge_users(id, display_name, email, password_hash) VALUES ($1, $2, $3, $4)',
-        [user.id, user.displayName, user.email, passwordHash]
-      );
-    } catch (error) {
-      if (error && error.code === '23505') return sendJson(res, 409, { error: 'email_exists' });
-      throw error;
-    }
-    await createSession(user, res);
-    return sendJson(res, 201, { user });
-  }
-
-  if (pathname === '/api/login' && req.method === 'POST') {
-    if (!requireDatabase(res)) return;
-    const body = await readJson(req);
-    const email = normalizeEmail(body.email);
-    const password = String(body.password || '');
-    if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/u.test(email) || !password || password.length > 128) {
-      return sendJson(res, 400, { error: 'validation_failed', message: 'Проверь адрес почты и пароль.' });
-    }
-    if (rateLimited(req, 'login:' + email, 8, 15 * 60 * 1000)) return sendJson(res, 429, { error: 'rate_limited' });
-    const result = await pool.query('SELECT id, display_name AS "displayName", email, password_hash FROM forge_users WHERE email = $1', [email]);
-    const row = result.rows[0];
-    if (!row || !(await verifyPassword(password, row.password_hash))) return sendJson(res, 401, { error: 'invalid_credentials' });
-    const user = { id: row.id, displayName: row.displayName, email: row.email };
-    await createSession(user, res);
-    return sendJson(res, 200, { user });
-  }
-
-  if (pathname === '/api/logout' && req.method === 'POST') {
-    if (pool && dbReady) {
-      const token = getCookie(req, 'forge_session');
-      if (token && token.length <= 128) {
-        const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-        await pool.query('DELETE FROM forge_sessions WHERE token_hash = $1', [tokenHash]);
-      }
-    }
-    clearSessionCookie(res);
-    return sendJson(res, 200, { ok: true });
-  }
-
-  if (pathname === '/api/progress' && req.method === 'GET') {
-    if (!requireDatabase(res)) return;
-    const user = await findSessionUser(req);
-    if (!user) return sendJson(res, 401, { error: 'unauthorized' });
-    const result = await pool.query('SELECT payload FROM forge_progress WHERE user_id = $1', [user.id]);
-    return sendJson(res, 200, { progress: result.rows[0] ? result.rows[0].payload : null });
-  }
-
-  if (pathname === '/api/progress' && req.method === 'PUT') {
-    if (!requireDatabase(res)) return;
-    const user = await findSessionUser(req);
-    if (!user) return sendJson(res, 401, { error: 'unauthorized' });
-    const body = await readJson(req);
-    const progress = sanitizeProgress(body);
-    await pool.query(
-      'INSERT INTO forge_progress(user_id, payload, updated_at) VALUES ($1, $2::jsonb, NOW()) ON CONFLICT (user_id) DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()',
-      [user.id, JSON.stringify(progress)]
-    );
-    return sendJson(res, 200, { ok: true });
-  }
-
-  if (pathname.startsWith('/api/')) return sendJson(res, 404, { error: 'not_found' });
-  return sendJson(res, 405, { error: 'method_not_allowed' });
-}
-
-async function initializeDatabase() {
-  await pool.query('SELECT 1');
-  await pool.query('CREATE TABLE IF NOT EXISTS forge_users (id TEXT PRIMARY KEY, display_name VARCHAR(40) NOT NULL, email VARCHAR(254) NOT NULL UNIQUE, password_hash TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())');
-  await pool.query('CREATE TABLE IF NOT EXISTS forge_sessions (token_hash CHAR(64) PRIMARY KEY, user_id TEXT NOT NULL REFERENCES forge_users(id) ON DELETE CASCADE, expires_at TIMESTAMPTZ NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())');
-  await pool.query('CREATE INDEX IF NOT EXISTS forge_sessions_user_idx ON forge_sessions(user_id)');
-  await pool.query('CREATE INDEX IF NOT EXISTS forge_sessions_expiry_idx ON forge_sessions(expires_at)');
-  await pool.query('CREATE TABLE IF NOT EXISTS forge_progress (user_id TEXT PRIMARY KEY REFERENCES forge_users(id) ON DELETE CASCADE, payload JSONB NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())');
-  dbReady = true;
-  console.log('Forge Board PostgreSQL connection ready.');
-}
-
-if (pool) {
-  initializeDatabase().catch(error => {
-    dbReady = false;
-    console.error('Forge Board database initialization failed:', error.message);
-  });
-  const cleanup = setInterval(() => {
-    if (dbReady) pool.query('DELETE FROM forge_sessions WHERE expires_at < NOW()').catch(error => console.error('Session cleanup failed:', error.message));
-  }, 6 * 60 * 60 * 1000);
-  if (cleanup.unref) cleanup.unref();
-} else {
-  console.warn('DATABASE_URL is not configured. The portal will start, but account registration/login is disabled.');
-}
-
-const server = http.createServer(async (req, res) => {
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Frame-Options', 'DENY');
-  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
-  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'");
-  let pathname;
-  try { pathname = new URL(req.url, 'http://localhost').pathname; }
-  catch (_) { res.writeHead(400); return res.end('Bad request'); }
-
-  if (pathname.startsWith('/api/')) {
-    try { return await handleApi(req, res, pathname); }
-    catch (error) {
-      console.error('API error:', error.message);
-      if (!res.headersSent) return sendJson(res, error.status || 500, { error: 'request_failed', message: error.status ? error.message : 'Внутренняя ошибка сервера.' });
-      return res.end();
-    }
-  }
-
-  if (req.method !== 'GET' && req.method !== 'HEAD') {
-    res.writeHead(405, { Allow: 'GET, HEAD' });
-    return res.end();
-  }
-  if (pathname === '/data/questions.js' || pathname === '/assets/app.js') {
-    if (!pool || !dbReady) return sendJson(res, 503, { error: 'auth_unavailable' });
-    try {
-      const user = await findSessionUser(req);
-      if (!user) return sendJson(res, 401, { error: 'unauthorized' });
-    } catch (error) {
-      console.error('Protected asset authorization failed:', error.message);
-      return sendJson(res, 503, { error: 'auth_unavailable' });
-    }
-  }
-  const route = routes.get(pathname);
-  if (!route) {
-    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-    return res.end('Not found');
-  }
-  try {
-    const bytes = await fs.readFile(path.join(__dirname, route[0]));
-    res.writeHead(200, {
-      'Content-Type': route[1],
-      'Content-Length': bytes.length,
-      'Cache-Control': 'no-cache'
-    });
-    return res.end(req.method === 'HEAD' ? undefined : bytes);
-  } catch (error) {
-    console.error('Static file error:', error.message);
-    res.writeHead(500);
-    return res.end('Server error');
-  }
-});
-
-const port = Number(process.env.PORT || 3000);
-server.listen(port, '0.0.0.0', () => console.log('Forge Board listening on port ' + port));
+const http=require('node:http'),fs=require('node:fs'),crypto=require('node:crypto'),{promisify}=require('node:util'),{Pool}=require('pg');
+const scrypt=promisify(crypto.scrypt);
+const pool=process.env.DATABASE_URL?new Pool({connectionString:process.env.DATABASE_URL,ssl:process.env.PGSSL==='true'?{rejectUnauthorized:false}:undefined,max:10,connectionTimeoutMillis:5000}):null;
+const q=(sql,args)=>pool.query(sql,args),id=()=>crypto.randomUUID(),token=()=>crypto.randomBytes(32).toString('hex'),hash=s=>crypto.createHash('sha256').update(s).digest('hex');
+const fail=(status,message)=>Object.assign(new Error(message),{status});
+const secure=process.env.NODE_ENV==='production'||!!process.env.RAILWAY_ENVIRONMENT;
+const cookie=(v,age)=>'bl_session='+v+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+(secure?'; Secure':'');
+let ready=false;
+const schema=[
+'CREATE TABLE IF NOT EXISTS bl_users(id uuid PRIMARY KEY,name text NOT NULL,email text UNIQUE NOT NULL,salt text NOT NULL,password text NOT NULL,created_at timestamptz DEFAULT now())',
+'CREATE TABLE IF NOT EXISTS bl_sessions(token text PRIMARY KEY,user_id uuid REFERENCES bl_users(id) ON DELETE CASCADE,expires timestamptz NOT NULL)',
+"CREATE TABLE IF NOT EXISTS bl_projects(id uuid PRIMARY KEY,owner uuid REFERENCES bl_users(id) NOT NULL,name text NOT NULL,description text NOT NULL DEFAULT '',repo text NOT NULL DEFAULT '',url text NOT NULL DEFAULT '',status text NOT NULL DEFAULT 'active',created_at timestamptz DEFAULT now())",
+'CREATE TABLE IF NOT EXISTS bl_members(project_id uuid REFERENCES bl_projects(id) ON DELETE CASCADE,user_id uuid REFERENCES bl_users(id) ON DELETE CASCADE,PRIMARY KEY(project_id,user_id))',
+'CREATE TABLE IF NOT EXISTS bl_invites(code text PRIMARY KEY,project_id uuid REFERENCES bl_projects(id) ON DELETE CASCADE,expires timestamptz NOT NULL)',
+'CREATE TABLE IF NOT EXISTS bl_tasks(id uuid PRIMARY KEY,project_id uuid REFERENCES bl_projects(id) ON DELETE CASCADE,title text NOT NULL,done boolean NOT NULL DEFAULT false,created_at timestamptz DEFAULT now())',
+'CREATE TABLE IF NOT EXISTS bl_messages(id uuid PRIMARY KEY,project_id uuid REFERENCES bl_projects(id) ON DELETE CASCADE,user_id uuid REFERENCES bl_users(id),body text NOT NULL,created_at timestamptz DEFAULT now())',
+'CREATE TABLE IF NOT EXISTS bl_files(id uuid PRIMARY KEY,message_id uuid UNIQUE REFERENCES bl_messages(id) ON DELETE CASCADE,name text NOT NULL,mime text NOT NULL,data bytea NOT NULL)',
+'CREATE INDEX IF NOT EXISTS bl_messages_project_created ON bl_messages(project_id,created_at DESC)',
+'CREATE INDEX IF NOT EXISTS bl_members_user ON bl_members(user_id)',
+'CREATE INDEX IF NOT EXISTS bl_sessions_expiry ON bl_sessions(expires)'];
+async function init(){if(!pool)return;try{for(const s of schema)await q(s);ready=true;console.log('Branchline database ready')}catch(e){console.error('Database initialization failed',e.code||e.message);setTimeout(init,5000).unref()}}
+const assets={'/':['index.html','text/html; charset=utf-8'],'/app':['index.html','text/html; charset=utf-8'],'/style.css':['style.css','text/css; charset=utf-8'],'/app.js':['app.js','text/javascript; charset=utf-8']};
+const headers={'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"};
+function send(res,status,data,extra={}){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...extra});res.end(JSON.stringify(data))}
+async function body(req,max=65536){if(!String(req.headers['content-type']||'').startsWith('application/json'))throw fail(415,'Ожидается JSON');let n=0,b=[];for await(const c of req){n+=c.length;if(n>max)throw fail(413,'Превышен размер запроса');b.push(c)}try{const x=JSON.parse(Buffer.concat(b));if(!x||typeof x!=='object'||Array.isArray(x))throw Error();return x}catch{throw fail(400,'Некорректные данные')}}
+function str(x,max,min=0){if(typeof x!=='string'||x.trim().length<min||x.length>max)throw fail(400,'Проверьте длину полей');return x.trim()}
+function link(x){x=str(x||'',1000);if(!x)return '';try{const u=new URL(x);if(!['https:','http:'].includes(u.protocol)||u.username||u.password)throw Error();return u.href}catch{throw fail(400,'Укажите корректную HTTP-ссылку')}}
+function uuid(x){if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(x))throw fail(404,'Не найдено');return x}
+function session(req){return /(?:^|;\s*)bl_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie||'')?.[1]}
+async function user(req){const t=session(req);if(!t)return null;return (await q('SELECT u.id,u.name,u.email FROM bl_sessions s JOIN bl_users u ON u.id=s.user_id WHERE s.token=$1 AND s.expires>now()',[hash(t)])).rows[0]||null}
+async function access(p,u){const r=(await q('SELECT p.* FROM bl_projects p WHERE p.id=$1 AND (p.owner=$2 OR EXISTS(SELECT 1 FROM bl_members m WHERE m.project_id=p.id AND m.user_id=$2))',[uuid(p),u])).rows[0];if(!r)throw fail(404,'Проект не найден');return r}
+const buckets=new Map();function rate(req,key,limit){const k=key+':'+req.socket.remoteAddress;let b=buckets.get(k);if(!b||b.end<Date.now()){b={n:0,end:Date.now()+60000};buckets.set(k,b)}if(++b.n>limit)throw fail(429,'Слишком много запросов. Повторите через минуту.')}
+setInterval(()=>{for(const[k,b]of buckets)if(b.end<Date.now())buckets.delete(k);if(ready)q('DELETE FROM bl_sessions WHERE expires<now()').catch(()=>{})},60000).unref();
+async function login(res,u){const t=token();await q("INSERT INTO bl_sessions VALUES($1,$2,now()+interval '7 days')",[hash(t),u.id]);send(res,200,{user:{id:u.id,name:u.name,email:u.email}},{'Set-Cookie':cookie(t,604800)})}
+const mimeMap={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp',mp4:'video/mp4',webm:'video/webm',mp3:'audio/mpeg',wav:'audio/wav',ogg:'audio/ogg',txt:'text/plain',md:'text/plain',js:'text/plain',ts:'text/plain',py:'text/plain',json:'text/plain',css:'text/plain',html:'text/plain',sql:'text/plain',rs:'text/plain',go:'text/plain',c:'text/plain',cpp:'text/plain',java:'text/plain',log:'text/plain',xml:'text/plain',yaml:'text/plain',yml:'text/plain',csv:'text/plain',pdf:'application/pdf',zip:'application/zip'};
+function attachment(f){if(!f)return null;const name=str(f.name,180,1).replace(/[\u0000-\u001f\u007f]/g,'_');if(typeof f.data!=='string'||f.data.length>14000000||!/^[A-Za-z0-9+/]*={0,2}$/.test(f.data))throw fail(400,'Некорректный файл');const data=Buffer.from(f.data,'base64');if(!data.length||data.length>10*1024*1024)throw fail(413,'Лимит файла — 10 МБ');return {name,mime:mimeMap[name.split('.').pop().toLowerCase()]||'application/octet-stream',data}}
+async function handler(req,res){for(const[k,v]of Object.entries(headers))res.setHeader(k,v);const u=new URL(req.url,'http://localhost'),p=u.pathname,m=req.method;
+if(m==='GET'&&assets[p]){const [file,type]=assets[p];res.writeHead(200,{'Content-Type':type,'Cache-Control':'no-cache'});return res.end(fs.readFileSync(__dirname+'/'+file))}
+if(p==='/health'&&m==='GET')return send(res,ready?200:503,{service:'branchline',database:ready});
+if(!p.startsWith('/api/'))throw fail(404,'Не найдено');if(!ready)throw fail(503,'База данных недоступна');
+if(m!=='GET'&&m!=='HEAD'&&req.headers['sec-fetch-site']==='cross-site')throw fail(403,'Недопустимый источник');
+if(p==='/api/register'&&m==='POST'){rate(req,'auth',12);const b=await body(req),name=str(b.name,64,2),email=str(b.email,254,3).toLowerCase(),pw=str(b.password,128,10);if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))throw fail(400,'Некорректная почта');const salt=token(),password=(await scrypt(pw,salt,64)).toString('hex');let x;try{x=(await q('INSERT INTO bl_users(id,name,email,salt,password) VALUES($1,$2,$3,$4,$5) RETURNING id,name,email',[id(),name,email,salt,password])).rows[0]}catch(e){if(e.code==='23505')throw fail(409,'Почта уже используется');throw e}return login(res,x)}
+if(p==='/api/login'&&m==='POST'){rate(req,'auth',12);const b=await body(req),email=str(b.email,254,3).toLowerCase(),pw=str(b.password,128,1),x=(await q('SELECT * FROM bl_users WHERE email=$1',[email])).rows[0],actual=await scrypt(pw,x?.salt||'dummy',64);if(!x||!crypto.timingSafeEqual(Buffer.from(x.password,'hex'),actual))throw fail(401,'Неверная почта или пароль');return login(res,x)}
+if(p==='/api/me'&&m==='GET')return send(res,200,{user:await user(req)});
+if(p==='/api/logout'&&m==='POST'){if(session(req))await q('DELETE FROM bl_sessions WHERE token=$1',[hash(session(req))]);return send(res,200,{ok:true},{'Set-Cookie':cookie('',0)})}
+const me=await user(req);if(!me)throw fail(401,'Войдите в аккаунт');
+if(p==='/api/projects'&&m==='GET')return send(res,200,{projects:(await q('SELECT p.*, (SELECT count(*)::int FROM bl_tasks t WHERE t.project_id=p.id AND NOT t.done) AS open_tasks FROM bl_projects p WHERE p.owner=$1 OR EXISTS(SELECT 1 FROM bl_members m WHERE m.project_id=p.id AND m.user_id=$1) ORDER BY created_at DESC',[me.id])).rows});
+if(p==='/api/projects'&&m==='POST'){const b=await body(req),x=(await q('INSERT INTO bl_projects(id,owner,name,description,repo,url) VALUES($1,$2,$3,$4,$5,$6) RETURNING *',[id(),me.id,str(b.name,80,2),str(b.description||'',2000),link(b.repo),link(b.url)])).rows[0];return send(res,201,x)}
+if(p==='/api/join'&&m==='POST'){const b=await body(req),c=str(b.code,100,1),x=(await q('SELECT project_id FROM bl_invites WHERE code=$1 AND expires>now()',[hash(c)])).rows[0];if(!x)throw fail(404,'Приглашение недействительно');await q('INSERT INTO bl_members VALUES($1,$2) ON CONFLICT DO NOTHING',[x.project_id,me.id]);return send(res,200,x)}
+let a=/^\/api\/projects\/([^/]+)(?:\/([^/]+))?$/.exec(p);
+if(a){const project=await access(a[1],me.id),pid=project.id,sub=a[2];
+if(!sub&&m==='GET')return send(res,200,{project,tasks:(await q('SELECT * FROM bl_tasks WHERE project_id=$1 ORDER BY created_at DESC',[pid])).rows,members:(await q('SELECT DISTINCT u.id,u.name FROM bl_users u WHERE u.id=$2 OR EXISTS(SELECT 1 FROM bl_members m WHERE m.project_id=$1 AND m.user_id=u.id)',[pid,project.owner])).rows});
+if(!sub&&m==='PATCH'){if(project.owner!==me.id)throw fail(403,'Только владелец');const b=await body(req),status=str(b.status,20);if(!['active','paused','released'].includes(status))throw fail(400,'Неизвестный статус');await q('UPDATE bl_projects SET status=$1 WHERE id=$2',[status,pid]);return send(res,200,{ok:true})}
+if(sub==='invite'&&m==='POST'){if(project.owner!==me.id)throw fail(403,'Только владелец');const code=token();await q("INSERT INTO bl_invites VALUES($1,$2,now()+interval '7 days')",[hash(code),pid]);return send(res,201,{code})}
+if(sub==='tasks'&&m==='POST'){const b=await body(req);await q('INSERT INTO bl_tasks(id,project_id,title) VALUES($1,$2,$3)',[id(),pid,str(b.title,300,1)]);return send(res,201,{ok:true})}
+if(sub==='messages'&&m==='GET'){const rows=(await q('SELECT m.id,m.body,m.created_at,u.name,u.id AS user_id,f.id AS file_id,f.name AS file_name,f.mime AS file_mime,octet_length(f.data) AS file_size FROM bl_messages m JOIN bl_users u ON u.id=m.user_id LEFT JOIN bl_files f ON f.message_id=m.id WHERE m.project_id=$1 ORDER BY m.created_at DESC,m.id DESC LIMIT 150',[pid])).rows;return send(res,200,{messages:rows.reverse()})}
+if(sub==='messages'&&m==='POST'){rate(req,'msg',60);const b=await body(req,15*1024*1024),message=str(b.body||'',12000),file=attachment(b.file);if(!message&&!file)throw fail(400,'Пустое сообщение');const c=await pool.connect();try{await c.query('BEGIN');const mid=id();await c.query('INSERT INTO bl_messages(id,project_id,user_id,body) VALUES($1,$2,$3,$4)',[mid,pid,me.id,message]);if(file)await c.query('INSERT INTO bl_files VALUES($1,$2,$3,$4,$5)',[id(),mid,file.name,file.mime,file.data]);await c.query('COMMIT')}catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}return send(res,201,{ok:true})}}
+a=/^\/api\/tasks\/([^/]+)$/.exec(p);if(a&&m==='PATCH'){const t=(await q('SELECT * FROM bl_tasks WHERE id=$1',[uuid(a[1])])).rows[0];if(!t)throw fail(404,'Задача не найдена');await access(t.project_id,me.id);const b=await body(req);if(typeof b.done!=='boolean')throw fail(400,'Некорректный статус');await q('UPDATE bl_tasks SET done=$1 WHERE id=$2',[b.done,t.id]);return send(res,200,{ok:true})}
+a=/^\/api\/files\/([^/]+)$/.exec(p);if(a&&m==='GET'){const f=(await q('SELECT f.*,m.project_id FROM bl_files f JOIN bl_messages m ON m.id=f.message_id WHERE f.id=$1',[uuid(a[1])])).rows[0];if(!f)throw fail(404,'Файл не найден');await access(f.project_id,me.id);const inline=/^(image\/|video\/|audio\/|text\/plain)/.test(f.mime)&&!u.searchParams.has('download');const h={'Content-Type':f.mime,'Content-Disposition':(inline?'inline':'attachment')+"; filename*=UTF-8''"+encodeURIComponent(f.name).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16)),'Cache-Control':'private, no-store','Accept-Ranges':'bytes'};let start=0,end=f.data.length-1;const range=req.headers.range;if(range){const r=/^bytes=(\d*)-(\d*)$/.exec(range);if(!r||(!r[1]&&!r[2])){res.writeHead(416,{'Content-Range':'bytes */'+f.data.length});return res.end()}if(!r[1])start=Math.max(0,f.data.length-Number(r[2]));else{start=Number(r[1]);if(r[2])end=Math.min(end,Number(r[2]))}if(start>end||start>=f.data.length){res.writeHead(416,{'Content-Range':'bytes */'+f.data.length});return res.end()}h['Content-Range']='bytes '+start+'-'+end+'/'+f.data.length}h['Content-Length']=end-start+1;res.writeHead(range?206:200,h);return res.end(f.data.subarray(start,end+1))}
+throw fail(404,'Не найдено')}
+http.createServer((req,res)=>handler(req,res).catch(e=>{if(e.status===undefined)console.error(e.code||e.message);if(!res.headersSent)send(res,e.status||500,{error:e.status?e.message:'Ошибка сервера'});else res.end()})).listen(Number(process.env.PORT||3000),'0.0.0.0',()=>{console.log('Branchline listening');init()});
