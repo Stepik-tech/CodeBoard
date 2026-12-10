@@ -601,5 +601,5 @@
     if (currentUser) renderRoute();
   });
   updateSidebar();
-  window.ForgeAuth.start(enterPortal, leavePortal);
+  window.ForgeBoard = { enterPortal, leavePortal };
 })();
